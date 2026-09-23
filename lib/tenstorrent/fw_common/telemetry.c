@@ -104,6 +104,11 @@ void UpdateTelemetryVcorePowerLimit(uint32_t vcore_power_limit)
 	telemetry_set(TAG_VCORE_POWER_LIMIT_MAX, vcore_power_limit);
 }
 
+void UpdateTelemetryEstBoardPowerLimit(uint32_t power_limit)
+{
+	telemetry_set(TAG_EST_BOARD_POWER_LIMIT, power_limit);
+}
+
 void UpdateTelemetryThermTripCount(uint16_t therm_trip_count)
 {
 	telemetry_set(TAG_THERM_TRIP_COUNT, therm_trip_count);

@@ -196,6 +196,8 @@ static struct telemetry_table telemetry_table = {
 		[86] = {TAG_EFUSE_HARVESTED_L2CPU, TELEM_OFFSET(TAG_EFUSE_HARVESTED_L2CPU)},
 		[87] = {TAG_GDDR_MRISC_UNRESPONSIVE, TELEM_OFFSET(TAG_GDDR_MRISC_UNRESPONSIVE)},
 		[88] = {TAG_SUBSTRATE_VERSION, TELEM_OFFSET(TAG_SUBSTRATE_VERSION)},
+		[89] = {TAG_EST_BOARD_POWER, TELEM_OFFSET(TAG_EST_BOARD_POWER)},
+		[90] = {TAG_EST_BOARD_POWER_LIMIT, TELEM_OFFSET(TAG_EST_BOARD_POWER_LIMIT)},
 	},
 };
 /* clang-format on */
@@ -432,6 +434,7 @@ void telemetry_platform_write_static(uint32_t app_version)
 	telemetry[TAG_THM_LIMIT_THROTTLE] = fw_table->chip_limits.thm_limit;
 	telemetry[TAG_TDC_LIMIT_MAX] = fw_table->chip_limits.tdc_limit;
 	telemetry[TAG_VCORE_POWER_LIMIT_MAX] = fw_table->chip_limits.vcore_power_limit;
+	telemetry[TAG_EST_BOARD_POWER_LIMIT] = fw_table->chip_limits.est_board_power_limit;
 
 	/* Get the static values */
 	telemetry[TAG_BOARD_ID_HIGH] = board_id >> 32;
@@ -608,6 +611,8 @@ void telemetry_platform_update(void)
 	telemetry[TAG_GDDR_WEST_IO_POWER] = telemetry_internal_data.gddr_io_power_west;
 	/* reported in W, truncated to uint32_t */
 	telemetry[TAG_GDDR_EAST_IO_POWER] = telemetry_internal_data.gddr_io_power_east;
+	/* reported in W, truncated to uint32_t */
+	telemetry[TAG_EST_BOARD_POWER] = telemetry_internal_data.est_board_power;
 	telemetry[TAG_NOP_START_COUNT] = GetStartNOPCount();
 	telemetry[TAG_NOP_ON_DURATION] = GetNOPOnDuration(telemetry_update_interval_ms());
 	telemetry[TAG_TIMER_HEARTBEAT]++; /* Incremented every time the timer is called */
