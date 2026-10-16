@@ -16,9 +16,8 @@
 #include "status_reg.h"
 #include "cm2dm_msg.h"
 
-static const struct device *const i2c0_dev = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(i2c0));
-static const struct device *const smbus_target_dev =
-	DEVICE_DT_GET_OR_NULL(DT_NODELABEL(smbus_target0));
+static const struct device *const i2c0_dev = DEVICE_DT_GET(DT_NODELABEL(i2c0));
+static const struct device *const smbus_target_dev = DEVICE_DT_GET(DT_NODELABEL(smbus_target0));
 static const uint8_t tt_i2c_addr = 0xA;
 
 static uint32_t get_smbus_error_count(void)

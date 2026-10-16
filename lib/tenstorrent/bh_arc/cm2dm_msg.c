@@ -451,7 +451,7 @@ int32_t Dm2CmReadControlData(uint8_t *data, uint8_t *size)
 	return 0;
 }
 
-const struct device *dmc_uart = DEVICE_DT_GET_OR_NULL(DT_ALIAS(dmc_vuart));
+const struct device *dmc_uart = DEVICE_DT_GET(DT_ALIAS(dmc_vuart));
 
 int32_t Dm2CmDMCLogHandler(const uint8_t *data, uint8_t size)
 {

@@ -101,7 +101,7 @@ static void WaitCATUpdate(void)
 	WaitUs(5);
 }
 
-static const struct device *gpio1 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(gpio1));
+static const struct device *gpio1 = DEVICE_DT_GET(DT_NODELABEL(gpio1));
 
 static void EnableCAT(uint8_t trim_code, bool shutdown_on_trip)
 {
