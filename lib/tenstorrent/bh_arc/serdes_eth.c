@@ -17,7 +17,7 @@ LOG_MODULE_REGISTER(eth_serdes, CONFIG_TT_APP_LOG_LEVEL);
 
 #define SERDES_ETH_SETUP_TLB 0
 
-static const struct device *flash = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(spi_flash));
+static const struct device *flash = DEVICE_DT_GET(DT_NODELABEL(spi_flash));
 
 static inline void SetupSerdesTlb(uint32_t serdes_inst, uint32_t ring, uint64_t addr)
 {
