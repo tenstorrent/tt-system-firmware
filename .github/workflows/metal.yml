@@ -256,6 +256,8 @@ jobs:
       - name: Ethernet tests
         if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && matrix.config.metal-deploy-run-eth }}
         timeout-minutes: 120
+        env:
+          ETH_TEST_EXPECTED_LINKS: ${{ matrix.config.eth-test-expected-links || '0'}}
         run: |
           python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
             -f /tmp/deploy-logs/eth.log -o /tmp/deploy-logs/eth.json
@@ -274,7 +276,7 @@ jobs:
         timeout-minutes: 30
         run: |
           ./build/tools/mem_bench --device-id=0 \
-            --benchmark_filter='Device Reading Host/1073741824/32768/1/0/0/iterations:5/manual_time' \
+            --benchmark_filter='Device Reading Host/size:1073741824/page_size:32768/readers:1/writers:0/host_copy:0/iterations:5/manual_time' \
             2>&1 | tee /tmp/deploy-logs/pcie-read.log
 
       - name: PCIe write test
@@ -282,7 +284,7 @@ jobs:
         timeout-minutes: 30
         run: |
           ./build/tools/mem_bench --device-id=0 \
-            --benchmark_filter='Device Writing Host/1073741824/32768/0/1/0/iterations:5/manual_time' \
+            --benchmark_filter='Device Writing Host/size:1073741824/page_size:32768/readers:0/writers:1/host_copy:0/iterations:5/manual_time' \
             2>&1 | tee /tmp/deploy-logs/pcie-write.log
 
       - name: Upload Test Output
