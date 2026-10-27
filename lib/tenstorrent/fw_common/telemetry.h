@@ -528,12 +528,18 @@ typedef union {
 /** @brief Lower 32 bits of the extended board ID as flashed. */
 #define TAG_BOARD_ID_EXT_LOW 85
 
+/** @brief CSM address of the device event ring, 0 if not published.
+ *
+ * See @ref ttfw_device_events.
+ */
+#define TAG_EVENT_RING_ADDR 86
+
 /** @} */ /* end of telemetry_tag group */
 
 /* Not a real tag, signifies the last tag in the list.
  * MUST be incremented if new tags are defined.
  */
-#define TAG_COUNT 86
+#define TAG_COUNT 87
 
 /** @brief Default periodic telemetry update interval in milliseconds. */
 #define TELEM_UPDATE_INTERVAL_DEFAULT_MS 100
@@ -579,6 +585,8 @@ void UpdateTelemetryGddrThermTrip(bool enabled);
  * @ref telemetry_feature_flags_bits_0_t.
  */
 telemetry_feature_flags_bits_0_t GetActiveFeatures(void);
+/** @brief Publish the CSM address of the device event ring. */
+void UpdateTelemetryEventRing(uint32_t ring_addr);
 bool GetTelemetryTagValid(uint16_t tag);
 uint32_t GetTelemetryTag(uint16_t tag);
 
