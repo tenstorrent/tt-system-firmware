@@ -143,6 +143,12 @@ void UpdateTelemetryGddrThermTrip(bool enabled)
 	telemetry_set(TAG_FW_ACTIVE_CONFIG_0, active_config.u32_all);
 }
 
+void UpdateTelemetryEventRing(uint32_t ring_addr)
+{
+	/* Note that this may be called before init_telemetry. */
+	telemetry_set(TAG_EVENT_RING_ADDR, ring_addr);
+}
+
 telemetry_feature_flags_bits_0_t GetActiveFeatures(void)
 {
 	telemetry_feature_flags_0_t active_config = {
