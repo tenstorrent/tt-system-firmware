@@ -627,6 +627,12 @@ typedef union {
  */
 #define TAG_EFUSE_HARVESTED_GDDR 96
 
+/** @brief Ethernet instances harvested by efuse.
+ *
+ * Bit positions match @ref TAG_ENABLED_ETH.
+ */
+#define TAG_EFUSE_HARVESTED_ETH 97
+
 /** @} */ /* end of telemetry_tag group */
 
 /* Not a real tag, signifies the last tag in the list.
