@@ -633,6 +633,13 @@ typedef union {
  */
 #define TAG_EFUSE_HARVESTED_ETH 97
 
+/** @brief L2CPU clusters harvested by efuse.
+ *
+ * Bit positions match @ref TAG_ENABLED_L2CPU. Only the ATE fuse is used; SLT
+ * does not harvest L2CPU clusters.
+ */
+#define TAG_EFUSE_HARVESTED_L2CPU 98
+
 /** @} */ /* end of telemetry_tag group */
 
 /* Not a real tag, signifies the last tag in the list.
