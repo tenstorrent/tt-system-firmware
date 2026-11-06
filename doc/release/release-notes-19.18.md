@@ -23,6 +23,7 @@ Major enhancements with this release include:
 - Add the `TAG_EFUSE_HARVESTED_TENSIX_COL` (95) telemetry entry, a bitmap of the Tensix columns harvested by efuse.
 - Add the `TAG_EFUSE_HARVESTED_GDDR` (96) telemetry entry, a bitmap of the GDDR instances harvested by efuse.
 - Add the `TAG_EFUSE_HARVESTED_ETH` (97) telemetry entry, a bitmap of the Ethernet instances harvested by efuse.
+- Add the `TAG_EFUSE_HARVESTED_L2CPU` (98) telemetry entry, a bitmap of the L2CPU clusters harvested by efuse.
 
 ## Grendel
 
