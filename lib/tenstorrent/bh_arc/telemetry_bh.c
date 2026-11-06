@@ -192,6 +192,8 @@ static struct telemetry_table telemetry_table = {
 		[87] = {TAG_GDDR_VDDR_POWER, TELEM_OFFSET(TAG_GDDR_VDDR_POWER)},
 		[88] = {TAG_GDDR_VDDA_EAST_POWER, TELEM_OFFSET(TAG_GDDR_VDDA_EAST_POWER)},
 		[89] = {TAG_GDDR_VDDA_WEST_POWER, TELEM_OFFSET(TAG_GDDR_VDDA_WEST_POWER)},
+		[90] = {TAG_EFUSE_HARVESTED_TENSIX_COL,
+			TELEM_OFFSET(TAG_EFUSE_HARVESTED_TENSIX_COL)},
 	},
 };
 /* clang-format on */
@@ -395,6 +397,7 @@ void telemetry_platform_write_static(uint32_t app_version)
 
 	/* Tile enablement / harvesting information */
 	telemetry[TAG_ENABLED_TENSIX_COL] = tile_enable.tensix_col_enabled;
+	telemetry[TAG_EFUSE_HARVESTED_TENSIX_COL] = tile_enable.tensix_col_efuse_harvested;
 	telemetry[TAG_ENABLED_ETH] = tile_enable.eth_enabled;
 	telemetry[TAG_ENABLED_GDDR] = tile_enable.gddr_enabled;
 	telemetry[TAG_ENABLED_L2CPU] = tile_enable.l2cpu_enabled;
