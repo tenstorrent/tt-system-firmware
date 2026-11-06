@@ -20,6 +20,7 @@ Major enhancements with this release include:
 ### Telemetry
 
 - Report the HDMA change in telemetry: bit 3 (`hdma_host_channel_1`) of `TAG_FW_CAPABILITIES_0` and `TAG_FW_ACTIVE_CONFIG_0`.
+- Add the `TAG_EFUSE_HARVESTED_TENSIX_COL` (95) telemetry entry, a bitmap of the Tensix columns harvested by efuse.
 
 ## Grendel
 

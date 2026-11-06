@@ -615,6 +615,12 @@ typedef union {
  */
 #define TAG_GDDR_VDDA_WEST_POWER 94
 
+/** @brief Tensix columns harvested by efuse.
+ *
+ * Bit positions match @ref TAG_ENABLED_TENSIX_COL.
+ */
+#define TAG_EFUSE_HARVESTED_TENSIX_COL 95
+
 /** @} */ /* end of telemetry_tag group */
 
 /* Not a real tag, signifies the last tag in the list.
