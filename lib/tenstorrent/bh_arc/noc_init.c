@@ -365,7 +365,9 @@ static void CopyNoc0ToNoc1(const struct NocTranslation *noc0, struct NocTranslat
 static const uint8_t kTensixEthNoc0X[] = {1, 16, 2, 15, 3, 14, 4, 13, 5, 12, 6, 11, 7, 10};
 /* Y coordinate of l2cpu_ss_inst[i]-P1. */
 static const uint8_t kL2CpuNoc0Y[] = {3, 9, 5, 7};
-/* Y coordinates of GDDR[i] and GDDR[i+4]. Order of ports within controllers doesn't matter. */
+/* Y coordinates of GDDR[i] and GDDR[i+4], in P0,P1,P2 order for GDDR[i] and P2,P1,P0 for GDDR[i+4].
+ * See GetGddrNocCoords.
+ */
 static const uint8_t kGddrY[][3] = {{0, 1, 11}, {2, 10, 3}, {9, 4, 8}, {5, 7, 6}};
 
 static void CopyBytesSkipIndices(uint8_t *out, const uint8_t *in, size_t count, uint32_t skip_mask)

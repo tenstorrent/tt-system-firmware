@@ -513,7 +513,7 @@ static int InitMrisc(void)
 
 	wipe_l1();
 
-	/* Load MRISC (DRAM RISC) FW to all DRAMs in the middle NOC node */
+	/* Load MRISC (DRAM RISC) FW to all DRAMs, see get_gddr_mrisc_noc2axi_port(). */
 
 	for (uint8_t gddr_inst = 0; gddr_inst < NUM_GDDR; gddr_inst++) {
 		for (uint8_t noc2axi_port = 0; noc2axi_port < NUM_MRISC_NOC2AXI_PORT;
