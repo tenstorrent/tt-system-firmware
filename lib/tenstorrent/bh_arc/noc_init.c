@@ -597,6 +597,13 @@ void InitNocTranslation(unsigned int pcie_instance, uint16_t bad_tensix_cols, ui
 	noc_translation_enabled = true;
 }
 
+uint8_t GetBadGddr(void)
+{
+	uint8_t bad_gddr = find_lsb_set(~(uint32_t)tile_enable.gddr_enabled) - 1;
+
+	return (bad_gddr < NUM_GDDR) ? bad_gddr : NO_BAD_GDDR;
+}
+
 int InitNocTranslationFromHarvesting(void)
 {
 	if (IS_ENABLED(CONFIG_TT_SMC_RECOVERY) || !IS_ENABLED(CONFIG_ARC)) {
@@ -625,11 +632,7 @@ int InitNocTranslationFromHarvesting(void)
 
 	uint16_t bad_tensix_cols = BIT_MASK(14) & ~tile_enable.tensix_col_enabled;
 
-	uint8_t bad_gddr = find_lsb_set(~(uint32_t)tile_enable.gddr_enabled) - 1;
-
-	if (bad_gddr == 8) {
-		bad_gddr = NO_BAD_GDDR;
-	}
+	uint8_t bad_gddr = GetBadGddr();
 
 	/* At least one of 4,5,6 is not enabled. Use the last one not enabled
 	 * as the one to not skip. Ditto 7,8,9.

@@ -17,6 +17,11 @@
 #define GDDR_LOGICAL_X 17
 #define GDDR_LOGICAL_Y 12
 
+/* Disabled GDDR instance per harvesting, or NO_BAD_GDDR. NOC translation is built around
+ * this info. (We're limited to only one bad GDDR.)
+ */
+uint8_t GetBadGddr(void);
+
 int32_t set_tensix_enable(bool enable);
 
 int NocInit(void);
