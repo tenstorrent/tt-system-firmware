@@ -514,12 +514,12 @@ static struct NocTranslation ComputeNocTranslation(unsigned int pcie_instance,
 	/* GDDR */
 	if (bad_gddr >= 4) { /* includes all GDDR good */
 		/* Put columns in west/east order. If there's a bad GDDR, it's in east. */
-		noc0.translate_table_x[17] = 0; /* West */
-		noc0.translate_table_x[18] = 9; /* East */
+		noc0.translate_table_x[GDDR_LOGICAL_X] = 0;     /* West */
+		noc0.translate_table_x[GDDR_LOGICAL_X + 1] = 9; /* East */
 	} else {
 		/* Bad GDDR is in west. */
-		noc0.translate_table_x[17] = 9; /* East */
-		noc0.translate_table_x[18] = 0; /* West */
+		noc0.translate_table_x[GDDR_LOGICAL_X] = 9;     /* East */
+		noc0.translate_table_x[GDDR_LOGICAL_X + 1] = 0; /* West */
 	}
 
 	uint8_t gddr_y_order[] = {0, 1, 2, 3};
@@ -534,11 +534,14 @@ static struct NocTranslation ComputeNocTranslation(unsigned int pcie_instance,
 	}
 
 	for (unsigned int gddr = 0; gddr < ARRAY_SIZE(gddr_y_order); gddr++) {
-		memcpy(&noc0.translate_table_y[12 + gddr * 3], kGddrY[gddr_y_order[gddr]], 3);
+		memcpy(&noc0.translate_table_y[GDDR_LOGICAL_Y + gddr * 3],
+		       kGddrY[gddr_y_order[gddr]], 3);
 	}
 
-	ApplyLogicalCoords(&noc0, 0, 0, 0, 11, 17, 12, 18, 23);
-	ApplyLogicalCoords(&noc0, 9, 0, 9, 11, 17, 12, 18, 23);
+	ApplyLogicalCoords(&noc0, 0, 0, 0, 11, GDDR_LOGICAL_X, GDDR_LOGICAL_Y, GDDR_LOGICAL_X + 1,
+			   GDDR_LOGICAL_Y + 11);
+	ApplyLogicalCoords(&noc0, 9, 0, 9, 11, GDDR_LOGICAL_X, GDDR_LOGICAL_Y, GDDR_LOGICAL_X + 1,
+			   GDDR_LOGICAL_Y + 11);
 
 	/* PCIE
 	 * 19-24 => 2-0 or 11-0, whichever is in use as the endpoint.

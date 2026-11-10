@@ -10,6 +10,13 @@
 
 #define NO_BAD_GDDR UINT8_MAX
 
+/* Start of NOC translated coord region for GDDRs.
+ * GDDR_LOGICAL_X .. GDDR_LOGICAL_X + 1 (2 columns)
+ * GDDR_LOGICAL_Y .. GDDR_LOGICAL_Y + 11 (12 rows)
+ */
+#define GDDR_LOGICAL_X 17
+#define GDDR_LOGICAL_Y 12
+
 int32_t set_tensix_enable(bool enable);
 
 int NocInit(void);
