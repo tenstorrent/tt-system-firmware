@@ -33,6 +33,14 @@
 	mspi-endian = "MSPI_BIG_ENDIAN"; \
 	transfer-timeout = <100>;
 
+/* Every transfer has to fit in the SSI FIFOs. In quad mode, a program takes
+ * the command, the address and 13 32-bit data frames in the 15-entry TX FIFO,
+ * and a read up to 256 32-bit frames in the RX FIFO.
+ */
+#define TT_SPI_FLASH_QUAD_LIMITS \
+	max-program-bytes = <52>; \
+	max-read-bytes = <1024>;
+
 &spi0 {
 	/* The flash candidates below are distinct devices for the same chip;
 	 * reconfigure the controller whenever a different one accesses it.
@@ -49,6 +57,7 @@
 	flash_mt25q: mt25q@0 {
 		compatible = "jedec,mspi-nor";
 		TT_SPI_FLASH_COMMON
+		TT_SPI_FLASH_QUAD_LIMITS
 		jedec-id = [20 bb 20]; /* Micron MT25QU512ABB */
 		mspi-io-mode = "MSPI_IO_MODE_QUAD_1_4_4";
 		quad-enable-requirements = "NONE";
@@ -60,6 +69,7 @@
 	flash_mx25u: mx25u@0 {
 		compatible = "jedec,mspi-nor";
 		TT_SPI_FLASH_COMMON
+		TT_SPI_FLASH_QUAD_LIMITS
 		jedec-id = [c2 25 3a]; /* Macronix MX25U51245G */
 		mspi-io-mode = "MSPI_IO_MODE_QUAD_1_4_4";
 		/* Quad commands are ignored unless the non-volatile QE bit
@@ -79,6 +89,7 @@
 	flash_gd25lf: gd25lf@0 {
 		compatible = "jedec,mspi-nor";
 		TT_SPI_FLASH_COMMON
+		TT_SPI_FLASH_QUAD_LIMITS
 		jedec-id = [c8 63 1a]; /* GigaDevice GD25LF512MF */
 		mspi-io-mode = "MSPI_IO_MODE_QUAD_1_4_4";
 		quad-enable-requirements = "NONE"; /* no QE bit */
@@ -100,6 +111,7 @@
 	flash_w25q: w25q@0 {
 		compatible = "winbond,w25q51rw", "jedec,mspi-nor";
 		TT_SPI_FLASH_COMMON
+		TT_SPI_FLASH_QUAD_LIMITS
 		jedec-id = [ef 60 20]; /* Winbond W25Q51RW-Q/-N */
 		/* Improve BH Galaxy IO0 signal integrity. */
 		winbond,output-driver-ohms = <25>;
@@ -127,6 +139,11 @@
 		mspi-io-mode = "MSPI_IO_MODE_SINGLE";
 		quad-enable-requirements = "NONE";
 		rx-dummy = <8>;
+		/* One byte per FIFO entry: a program takes the command, 4
+		 * address bytes and up to 10 data bytes, rounded down to 8.
+		 */
+		max-program-bytes = <8>;
+		max-read-bytes = <256>;
 	};
 };
 
