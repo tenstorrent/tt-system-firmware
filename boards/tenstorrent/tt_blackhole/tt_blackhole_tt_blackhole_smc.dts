@@ -137,6 +137,13 @@
 		read-command = <0xec>;
 		rx-dummy = <10>;
 		write-command = <0x3e>;
+		/* Every transfer has to fit in the SSI FIFOs: a program takes
+		 * the command, the address and 13 32-bit data frames in the
+		 * 15-entry TX FIFO, and a read up to 256 32-bit frames in the
+		 * RX FIFO.
+		 */
+		max-program-bytes = <52>;
+		max-read-bytes = <1024>;
 
 		#address-cells = <1>;
 		#size-cells = <1>;
