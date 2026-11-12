@@ -687,7 +687,7 @@
 			interrupt-parent = <&ictl3>;
 			interrupt-names = "rx_avail", "tx_req", "err_int";
 			fifo-depth = <15>;
-			rx-fifo-depth = <255>;
+			rx-fifo-depth = <256>;
 			clocks = <&sysclk>;
 			packet-data-limit = <65536>;
 			op-mode = "MSPI_OP_MODE_CONTROLLER";
