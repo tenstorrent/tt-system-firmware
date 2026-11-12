@@ -30,6 +30,9 @@ CONFIG_FLASH=y
 CONFIG_FLASH_MSPI_NOR_LAYOUT_PAGE_SIZE=4096
 # flash.c reports the JEDEC ID of the detected flash chip in telemetry
 CONFIG_FLASH_JESD216_API=y
+# Programs are split into FIFO-sized parts; poll their status without
+# sleeping, as any sleep adds 70-90 us to each part
+CONFIG_FLASH_MSPI_NOR_PP_POLL_US=0
 
 # enable the bh_arc library
 CONFIG_TT_BH_ARC=y
