@@ -688,6 +688,10 @@
 			interrupt-names = "rx_avail", "tx_req", "err_int";
 			fifo-depth = <15>;
 			rx-fifo-depth = <256>;
+			/* No TX start level or clock stretching: the transfer
+			 * ends as soon as the TX FIFO runs empty.
+			 */
+			fifo-bound-transfers;
 			clocks = <&sysclk>;
 			packet-data-limit = <65536>;
 			op-mode = "MSPI_OP_MODE_CONTROLLER";
