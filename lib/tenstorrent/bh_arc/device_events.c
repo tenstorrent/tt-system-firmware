@@ -11,10 +11,16 @@
 #include <tenstorrent/smc_msg.h>
 #include <tenstorrent/sys_init_defines.h>
 #include <zephyr/init.h>
+#include <zephyr/irq.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/barrier.h>
 #include <zephyr/sys/util.h>
 
+#include "gddr.h"
+#include "harvesting.h"
+#include "noc.h"
+#include "noc2axi.h"
+#include "noc_init.h"
 #include "pcie.h"
 #include "telemetry.h"
 #include "timer.h"
@@ -135,9 +141,149 @@ static uint8_t test_event_record_handler(const union request *request, struct re
 	return 0;
 }
 
+/*
+ * Tile events: a tile writes a record into its own L1 and announces it through the PMM
+ * mailbox; ARC reads flagged records, stamps the source from the tile's coordinates, and
+ * appends them to the ring.  See the "Tile events" section of
+ * doc/services/device_events/index.rst for the mailbox message layout and handshake.
+ */
+#define TILE_RECORD_MAGIC 0x54455654 /* "TEVT" */
+#define TILE_EVENT_TLB    15
+
+#define PMM_BASE               0x80400000
+#define PMM_MESSAGE            (PMM_BASE + 0x000)
+#define PMM_CTRL               (PMM_BASE + 0x004)
+#define PMM_FLG0_THR_TOTAL     (PMM_BASE + 0x150)
+#define PMM_FLG0_CNT_IRQ       (PMM_BASE + 0x204)
+#define PMM_FLG0_CNT_IRQ_MASK  (PMM_BASE + 0x208)
+#define PMM_FLG0_CNT_IRQ_PRIO  (PMM_BASE + 0x20C)
+#define PMM_IRQ_EN             (PMM_BASE + 0x250)
+#define PMM_FLG0_COL_STAT      (PMM_BASE + 0x26C)
+#define PMM_FLG0_COL_BITMAP(x) (PMM_BASE + 0x27C + 4 * (x))
+#define PMM_MAILBOX(x, y)      (PMM_BASE + 0x800 + 4 * (17 * (y) + (x)))
+#define PMM_CTRL_ENABLE        BIT(0)
+#define PMM_CTRL_CLEAR         BIT(1)
+#define PMM_IRQ_TOTAL          BIT(8)
+#define PMM_FLAG0              BIT(12)
+/* ARC Interrupts: pmm_irq is lines 76-77; the total count is routed to the urgent line. */
+#define PMM_IRQ_URGENT         77
+
+/*
+ * Whether NOC 0 (x, y) is an enabled Tensix, Ethernet or GDDR tile: not harvested, and for
+ * GDDR not masked off by the firmware table either (GetDramMask()).  A NOC access to a
+ * tile that isn't there can hang.
+ */
+static bool pmm_tile_enabled(uint32_t x, uint32_t y)
+{
+	if (x >= NOC_X_SIZE || y >= NOC_Y_SIZE) {
+		return false;
+	}
+
+	uint8_t px = NocToPhysX(x, 0);
+
+	if (px == 0 || px == NOC_X_SIZE - 1) {
+		/* GDDR columns: 4 instances each, 3 NOC nodes per instance. */
+		uint8_t gddr_inst = (px ? 4 : 0) + NocToPhysY(y, 0) / 3;
+
+		return GetDramMask() & BIT(gddr_inst);
+	}
+	if (px > NUM_TENSIX_X) {
+		return false; /* L2CPU, ARC and security column */
+	}
+	if (y == 1) {
+		return tile_enable.eth_enabled & BIT(px - 1);
+	}
+	return y >= 2 && (tile_enable.tensix_col_enabled & BIT(px - 1));
+}
+
+static void pmm_work_handler(struct k_work *work)
+{
+	/*
+	 * One scan per run. A tile that re-announces without waiting for its ack keeps its
+	 * flag set; scanning again here would hold the system work queue, which also serves
+	 * host messages, fan control and GDDR thermal trip.
+	 */
+	uint32_t cols = ReadReg(PMM_FLG0_COL_STAT);
+
+	for (uint32_t x = 0; cols != 0; x++, cols >>= 1) {
+		if (!(cols & 1)) {
+			continue;
+		}
+		uint32_t rows = ReadReg(PMM_FLG0_COL_BITMAP(x));
+
+		for (uint32_t y = 0; rows != 0; y++, rows >>= 1) {
+			if (!(rows & 1)) {
+				continue;
+			}
+			uint32_t addr = (ReadReg(PMM_MAILBOX(x, y)) & 0xFFF) << 9;
+			bool ok = pmm_tile_enabled(x, y);
+			uint8_t tx = 0, ty = 0;
+			uint32_t w[6];
+
+			if (ok) {
+				NocPhysicalToLogical(x, y, &tx, &ty);
+				NOC2AXITlbSetup(0, TILE_EVENT_TLB, tx, ty, addr);
+				for (int i = 0; i < 6; i++) {
+					w[i] = NOC2AXIRead32(0, TILE_EVENT_TLB, addr + 4 * i);
+				}
+				ok = w[0] == TILE_RECORD_MAGIC &&
+				     (w[1] & 0xFFFF) <= EVENT_TYPE_FW_MAX;
+			}
+			if (ok) {
+				event_ring_append(w[1] & 0xFFFF, EVENT_SOURCE_TILE(tx, ty), w[2],
+						  &w[3]);
+			}
+			/*
+			 * Clear the flag before the ack, or the tile's next one is lost.
+			 * The slot is keyed by NOC 0 coordinates.
+			 */
+			WriteReg(PMM_MESSAGE, x << 26 | y << 20);
+			if (ok) {
+				NOC2AXIWrite32(0, TILE_EVENT_TLB, addr, 0);
+			}
+		}
+	}
+
+	/*
+	 * Clear the latched count IRQ before looking, so a flag set after this re-latches it. If
+	 * flags are left, go to the back of the queue and keep the IRQ off until they clear.
+	 */
+	WriteReg(PMM_FLG0_CNT_IRQ, PMM_IRQ_TOTAL);
+	if (ReadReg(PMM_FLG0_COL_STAT) != 0) {
+		k_work_submit(work);
+		return;
+	}
+	irq_enable(PMM_IRQ_URGENT);
+}
+
+static K_WORK_DEFINE(pmm_work, pmm_work_handler);
+
+static __maybe_unused void pmm_isr(const void *arg)
+{
+	irq_disable(POINTER_TO_UINT(arg));
+	k_work_submit(&pmm_work);
+}
+
+static void pmm_init(void)
+{
+	WriteReg(PMM_CTRL, PMM_CTRL_ENABLE | PMM_CTRL_CLEAR);
+	WriteReg(PMM_CTRL, PMM_CTRL_ENABLE);
+	WriteReg(PMM_FLG0_THR_TOTAL, 1);
+	/* Route the total count to the urgent line, and unmask only the total. */
+	WriteReg(PMM_FLG0_CNT_IRQ_PRIO, PMM_IRQ_TOTAL);
+	WriteReg(PMM_FLG0_CNT_IRQ_MASK, 0xFF);
+	WriteReg(PMM_FLG0_CNT_IRQ, 0x1FF);
+#if CONFIG_ARC
+	IRQ_CONNECT(PMM_IRQ_URGENT, 0, pmm_isr, PMM_IRQ_URGENT, 0);
+	irq_enable(PMM_IRQ_URGENT);
+#endif
+	WriteReg(PMM_IRQ_EN, BIT(0) | BIT(1));
+}
+
 static int device_events_init(void)
 {
 	UpdateTelemetryEventRing((uint32_t)&ring);
+	pmm_init();
 	return 0;
 }
 /* Publish alongside the rest of telemetry. */
