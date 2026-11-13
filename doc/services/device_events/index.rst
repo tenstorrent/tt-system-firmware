@@ -104,6 +104,36 @@ Because firmware never writes an entry before the host has released it, the host
 reads cannot be torn. An increase in ``overflow`` tells the host how many records were
 dropped. A chip reset clears CSM, so the ring always starts empty.
 
+Tile events
+-----------
+
+A tile raises an event by writing a record into its own L1 and announcing it through the
+PMM mailbox at ``(8,0):0x80400000`` with one 32-bit message:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Bits
+     - Meaning
+   * - 31:26 ``x``, 25:20 ``y``
+     - The tile's untranslated NOC 0 coordinates
+   * - 12
+     - ``flag0``: a record is pending
+   * - 11:0
+     - Record L1 address ``>> 9`` (512-byte aligned)
+
+PMM files the message in the 17x12 slot those coordinates name, dropping any off-grid, and
+keeps only the latest per tile, so a burst from many tiles loses nothing. When ``flag0``'s
+count crosses 1 it raises PMM's urgent interrupt. ARC scans the column bitmaps for flagged
+tiles. For each tile that is present (not harvested), it reads the record from L1 at the
+tile's translated coordinates, which it reports as the ``source``. It appends the record
+to the ring only if it has magic ``TEVT`` and a type up to ``0x7FFF``. ARC then clears the
+tile's flag (by filing a PMM message on its behalf with ``flag0`` clear) and, for an
+appended record, acknowledges by zeroing its magic in L1. A tile waits for that
+acknowledgment before announcing its next record. A record that is not appended is
+dropped and not acknowledged. Tensix, Ethernet and GDDR tiles can all announce this way.
+
 Test message
 ------------
 
