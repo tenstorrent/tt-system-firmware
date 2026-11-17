@@ -16,7 +16,7 @@
  */
 #include <stdint.h>
 
-#define GDDR_TELEMETRY_TABLE_T_VERSION (0x00000003)
+#define GDDR_TELEMETRY_TABLE_T_VERSION (0x00000004)
 
 typedef struct {
 	uint32_t telemetry_table_version;
@@ -51,41 +51,91 @@ typedef struct {
 	/* Applied CA termination offset (MR3, 0-3). */
 	uint8_t ca_settings_source;
 	/*
-	 * Where the applied CA settings came from. 0 = FW default LUT,
-	 * 1 = params table (SMC-seeded), 2 = runtime CA sweep.
+	 * Where the applied CA settings came from. 0 = FW default LUT, 1 = params table
+	 * (SMC-seeded), 2 = runtime 1D CA sweep (MRISC 2.17), 3 = 2D eye centering (MRISC 2.18+).
 	 */
 	uint8_t ca_settings_changed;
 	/*
-	 * 1 = Applied CA settings differ from the seeded/default values
-	 * (SMC should latch them to flash).
+	 * 1 = Applied CA settings differ from the seeded/default values (SMC should latch them to
+	 * flash). 2.18+ compares the CA termination, PHY CA TX drive, per-channel phase offset and
+	 * per-channel VREFC.
 	 */
-	uint8_t ca_margin_check_status;
-	/* Post-training CA margin check result. 0 = not run, 1 = pass, 2 = fail. */
-	uint8_t ca_sweep_status;
+	uint8_t ca_center_status;
 	/*
-	 * Runtime CA sweep result. 0 = not run, 1 = completed with passing window,
-	 * 2 = completed with no passing window.
+	 * Boot CA verdict (ca_verdict_e). 0 = NOT_RUN (CA check and centering both off), 1 =
+	 * PASS_SEEDED (final point passes BIST, +/-M, +/-N and min area on the seeded term / drive
+	 * pair), 2 = PASS_NEW_PAIR (the term / drive search found another passing pair), 3 =
+	 * CHECK_FAIL (check only, centering off; five-point check failed, plain training kept), 4 =
+	 * DEGRADED_TIME_CAP (time cap hit before a pair passed; booted on the best), 5 =
+	 * DEGRADED_NO_PASS (no pair passed; booted on the best), 6 = DEGRADED_SCAN_FAIL (scan did
+	 * not complete or the interface had to be retrained; booted on the seeded training point),
+	 * 7 = FATAL_NO_EYE, 8 = FATAL_RECOVERY_FAIL (7 / 8 halt with GDDR_ERROR_CA_SWEEP_FAIL). The
+	 * SMC latches only 1 and 2.
 	 */
-	int8_t ca_window_min_offset;
+	uint8_t ca_center_flags;
 	/*
-	 * Lowest passing CA VREFC offset (signed) observed by the margin check or sweep.
-	 * 0x7F = invalid/not measured.
+	 * Bit 3 = the last-resort retrain of the seeded pair was used, bit 4 = the first training
+	 * failed and the CA boot rescue found the point CA centering started from (see
+	 * ca_rescue_*). Other bits read 0.
 	 */
-	int8_t ca_window_max_offset;
+	int8_t ca_phase_offset_ch0;
 	/*
-	 * Highest passing CA VREFC offset (signed) observed by the margin check or sweep.
-	 * 0x7F = invalid/not measured.
+	 * Applied channel A CA phase offset on top of this boot's CA training (mean over the
+	 * channel's pins of applied - trained code), signed, units of 2 mixer steps rounded to
+	 * nearest. The SMC latches it and seeds it back as ca_phase_offset_ch0.
 	 */
-	uint8_t ca_ocd_pulldown_offset;
+	int8_t ca_phase_offset_ch1;
+	/* Applied channel B CA phase offset, units of 2 mixer steps. */
+	uint8_t ca_vrefc_offset_ch1;
 	/*
-	 * Applied CA driver strength as 3-bit OCD pulldown offset code
-	 * (0-3 = 0..+3, 4-7 = -4..-1).
+	 * Applied channel B CA VREFC offset (MR10 OP[3:0] code). Equals ca_vrefc_offset unless
+	 * per-channel VREFC is enabled.
+	 */
+	uint8_t ca_phy_drv_tx_ca;
+	/*
+	 * Applied PHY CA TX drive code (PHYCMN_ZQCALCONFIG3.drv_config_tx_ca, 1-0x3F), the CA drive
+	 * strength. Searched with ca_termination_offset by CA centering; the SMC latches it and
+	 * seeds it back as ca_phy_drv_tx_ca. 0 on MRISC builds before this field.
+	 */
+	uint16_t ca_center_area_ch0;
+	/*
+	 * Channel A always-pass CA eye area of the last 2D scan (mixer steps x VREFC codes; a
+	 * quick-scan row counts for 3 codes). 0 = no scan.
+	 */
+	uint16_t ca_center_area_ch1;
+	/* Channel B always-pass CA eye area of the last 2D scan. */
+	uint8_t ca_rescue_first_fail;
+	/*
+	 * Post code (dram_post_code_e) the first training stopped at when it failed and the CA boot
+	 * rescue ran.
+	 */
+	uint8_t ca_rescue_first_error;
+	/* Error code (dram_error_code_e) of that failed first training. */
+	uint8_t ca_rescue_tries;
+	/* Candidates the CA boot rescue retrained (the passing one included). */
+	uint8_t ca_rescue_cacal_sts;
+	/*
+	 * PHY CACAL_OFSM_STS0 [3:0] of channel A (bits 3:0) and B (bits 7:4) when the first
+	 * training failed (bit 0 cacal_done, 2 ca_any_error, 3 cabin_error).
+	 */
+	uint16_t ca_rescue_ms;
+	/* Time the CA boot rescue took (ms, saturates). */
+	uint16_t ca_srx_count;
+	/* Self-refresh exits (CA retrains) since boot CA tuning finished, saturates. */
+	uint16_t ca_srx_fail_count;
+	/*
+	 * Self-refresh exits whose re-apply or DRAM check failed (re-inited) since boot, saturates.
+	 */
+	uint8_t ca_srx_status;
+	/*
+	 * Outcome of the last self-refresh exit (ca_srx_status_e). 0 = none since boot, 1 = OK
+	 * (offsets re-applied, DRAM check passed if enabled), 2 = offset re-apply failed, 3 =
+	 * SR-exit retrain timed out and the re-init at the CA point recovered, 4 = DRAM check
+	 * failed and a re-init fixed it, 5 = recovery failed (interface not restored).
 	 */
 	uint8_t ca_reserved0;
 	/* Reserved, reads 0. */
-	uint8_t ca_reserved1;
-	/* Reserved, reads 0. */
-	uint8_t ca_reserved2;
+	uint16_t ca_reserved1;
 	/* Reserved, reads 0. */
 } gddr_telemetry_table_t;
 
