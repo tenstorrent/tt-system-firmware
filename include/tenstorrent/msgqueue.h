@@ -1017,6 +1017,36 @@ struct tt_pcie_log_rqst {
 	uint32_t buffer_size;
 };
 
+/** @brief Host request to burn (program) eFuse bits
+ * @details Messages of this type are processed by efuse_burn_bits_handler, which is only
+ *          registered when @ref CONFIG_TT_BH_ARC_EFUSE_BURN is enabled. For each of the
+ *          @ref bit_count bits starting at @ref start_bit_addr whose bit in @ref burn_data is
+ *          set, the corresponding fuse is blown. eFuse programming is irreversible.
+ *          The response carries only the status code.
+ */
+struct efuse_burn_bits_rqst {
+	/** @brief The command code corresponding to @ref TT_SMC_MSG_EFUSE_BURN_BITS */
+	uint8_t command_code;
+
+	/** @brief Target eFuse box id (see enum tt_bh_efuse_box_id) */
+	uint8_t box_id;
+
+	/** @brief Two bytes of padding */
+	uint8_t pad0[2];
+
+	/** @brief Linear bit address of the first bit within the box */
+	uint16_t start_bit_addr;
+
+	/** @brief One byte of padding */
+	uint8_t pad1;
+
+	/** @brief Number of consecutive bits to consider (at most 192) */
+	uint8_t bit_count;
+
+	/** @brief LSB-first bitmask of bits to blow, relative to start_bit_addr */
+	uint32_t burn_data[6];
+};
+
 /** @brief A tenstorrent host request*/
 union request {
 	/** @brief The interpretation of the request as an array of uint32_t entries*/
@@ -1145,6 +1175,9 @@ union request {
 
 	/** @brief A tt_pcie_log setup/release request */
 	struct tt_pcie_log_rqst tt_pcie_log;
+
+	/** @brief An eFuse burn request */
+	struct efuse_burn_bits_rqst efuse_burn_bits;
 };
 
 /** @} */
