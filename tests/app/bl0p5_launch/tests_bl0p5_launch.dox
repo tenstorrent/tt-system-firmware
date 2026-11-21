@@ -1,0 +1,15 @@
+/**
+
+@brief BL0.5 launcher
+@defgroup tests_bl0p5_launch BL0.5 launcher
+@ingroup all_tests
+@details
+The BL0.5 launcher (app/bl0p5/src/bl0p5_launch.c) runs the host handshake, checks the staged
+BUN2 bundle, copies the SMC BL1 image to its load address, and jumps to it.
+
+The tests run the real launcher on the host, on native_sim. The BUN2 staging area, the host boot
+state and bundle validation registers, and the reset vector are RAM buffers. A pause hook plays
+the host by writing the next scripted register value on each poll. The jump is an FFF fake, so
+the launcher returns instead of transferring control.
+
+*/
