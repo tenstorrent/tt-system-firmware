@@ -11,8 +11,6 @@ common:
 tests:
   drivers.pldm.nucleo: {}
   drivers.pldm.nucleo.fw_update:
-    extra_args:
-      - EXTRA_DTC_OVERLAY_FILE=fw_update.overlay
     extra_configs:
       - CONFIG_FLASH=y
       - CONFIG_FLASH_MAP=y
