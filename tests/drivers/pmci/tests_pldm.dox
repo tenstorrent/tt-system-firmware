@@ -53,4 +53,13 @@ supported commands and versions.
 @{
 @}
 
+@defgroup tests_pldm_fw_update PLDM firmware update
+@ingroup tests_pldm
+@details
+The DSP0267 firmware device: whole updates driven by an update agent against simulated
+MCUboot slots, covering transfer, verification, activation, cancellation and the cases
+in which an update is refused.
+@{
+@}
+
 */
