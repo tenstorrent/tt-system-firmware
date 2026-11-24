@@ -86,10 +86,10 @@
 #endif
 /* MRISC's MT_DONE wait is 1 s; allow for the message round trip. */
 #define MRISC_MEMTEST_TIMEOUT          1500 /* In ms */
-/* A healthy wake / powerdown takes milliseconds. Covers an SR entry or PHY low-power ack that
- * times out on MRISC (2 s) and is backed out with an SR exit.
+/* A healthy wake / powerdown takes milliseconds. The default covers an SR entry or PHY low-power
+ * ack that times out on MRISC (2 s) and is backed out with an SR exit.
  */
-#define MRISC_POWER_SETTING_TIMEOUT_MS 6000
+#define MRISC_POWER_SETTING_TIMEOUT_MS CONFIG_TT_BH_ARC_MRISC_POWER_SETTING_TIMEOUT_MS
 
 /* Defined by MRISC FW */
 
@@ -176,10 +176,36 @@ struct gddr_bist_info {
 struct gddr_bist_info get_gddr_bist_info(void);
 
 /** @brief Sets the MRISC power setting for all active MRISCs
+ *
+ * The PHY power state is tracked per instance: an instance that does not complete the command
+ * keeps its previous state, the others take the new one.
+ *
  * @param [in] on `true` to send MRISCs the @ref MRISC_MSG_TYPE_PHY_WAKEUP command <br>
  * `false` to send MRISCs the @ref MRISC_MSG_TYPE_PHY_POWERDOWN command
- * @return 0 on success. Negative error code on failure.
+ * @return 0 if every MRISC that was responding before this call completed the command. An MRISC
+ * already reported by @ref get_mrisc_failed_mask does not make later calls fail. Negative
+ * error code if an MRISC stopped responding on this call.
  */
 int32_t set_mrisc_power_setting(bool on);
+
+/** @brief Get the GDDR instances whose MRISC failed the most recent MRISC message
+ *
+ * A bit is set when that instance's mailbox was still occupied by an earlier message, or when
+ * it did not complete the message before the timeout. This means the MRISC is not servicing
+ * its mailbox (held in reset, hung, or crashed). The bit clears once the instance completes a
+ * later message, or a GDDR reset of the instance (TT_SMC_MSG_TOGGLE_GDDR_RESET) succeeds.
+ *
+ * @return Bitmask with one bit per GDDR instance (bit N = instance N).
+ */
+uint32_t get_mrisc_failed_mask(void);
+
+/** @brief Get the GDDR instances whose PHY is powered down
+ *
+ * A bit follows the last PHY wakeup or powerdown that instance completed, so it is the state the
+ * instance actually reached even when another instance did not respond to the same request.
+ *
+ * @return Bitmask with one bit per GDDR instance (bit N = instance N).
+ */
+uint32_t get_mrisc_phy_off_mask(void);
 
 #endif

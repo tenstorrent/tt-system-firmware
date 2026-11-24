@@ -109,6 +109,23 @@ config TT_BH_ARC_EFUSE_BURN
 	  eFuse programming is irreversible, so this is intended to be enabled only
 	  on specific board revisions via Kconfig.defconfig.
 
+config TT_BH_ARC_MRISC_POWER_SETTING_TIMEOUT_MS
+	int "Timeout for GDDR MRISC PHY power messages in milliseconds"
+	default 6000
+	range 1 10000
+	help
+	  How long to wait for the GDDR MRISCs to complete a PHY wakeup or PHY
+	  powerdown message. One deadline is shared by all GDDR instances. An
+	  instance that has not completed by then is reported as unresponsive.
+
+	  A healthy MRISC completes these messages in a few milliseconds. The
+	  default also covers a self-refresh entry or PHY low-power ack that
+	  times out on MRISC (2 s) and is backed out with a self-refresh exit.
+
+	  The wait runs inside the host message handler and blocks every host
+	  message queue, so a lower value shortens the stall when an MRISC is
+	  not responding, at the cost of reporting a slow MRISC as unresponsive.
+
 config TT_BH_ARC_I2C_TIMEOUT
 	bool "Time out if I2C transaction exceeds given duration"
 	default y
