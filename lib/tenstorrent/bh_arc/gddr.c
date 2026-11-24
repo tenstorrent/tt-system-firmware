@@ -20,7 +20,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <tenstorrent/bh_power.h>
 #include <tenstorrent/msgqueue.h>
 #include <tenstorrent/post_code.h>
 #include <tenstorrent/smc_msg.h>
@@ -343,8 +342,10 @@ static void ReleaseMriscReset(uint8_t gddr_inst)
 	GetGddrMriscNocCoords(gddr_inst, 0, &x, &y);
 	NOC2AXITlbSetup(0, MRISC_SETUP_TLB, x, y, kSoftReset0Addr);
 
-	volatile uint32_t *soft_reset_0 = GetTlbWindowAddr(0, MRISC_SETUP_TLB, kSoftReset0Addr);
-	*soft_reset_0 &= ~(1 << 11); /* Clear bit corresponding to MRISC reset */
+	uint32_t soft_reset_0 = NOC2AXIRead32(0, MRISC_SETUP_TLB, kSoftReset0Addr);
+
+	/* Clear bit corresponding to MRISC reset */
+	NOC2AXIWrite32(0, MRISC_SETUP_TLB, kSoftReset0Addr, soft_reset_0 & ~(1 << 11));
 }
 
 static void SetAxiEnable(uint8_t gddr_inst, uint8_t noc2axi_port, bool axi_enable)
@@ -528,13 +529,15 @@ static int check_mrisc_busy(uint8_t gddr_inst)
 	return 0;
 }
 
-static int wait_mrisc_not_busy(uint8_t gddr_inst, k_timepoint_t timeout, const char *op_desc)
+/* timeout_ms is only used to report how long the caller allowed; timeout is the deadline. */
+static int wait_mrisc_not_busy(uint8_t gddr_inst, k_timepoint_t timeout, uint32_t timeout_ms,
+			       const char *op_desc)
 {
 	while (MriscRegRead32(gddr_inst, MRISC_MSG_REGISTER) != 0) {
 		/* Wait for the message to be processed */
 		if (sys_timepoint_expired(timeout)) {
-			LOG_ERR("Timed out waiting for GDDR instance %d to run %s", gddr_inst,
-				op_desc);
+			LOG_ERR("Timeout after %u ms waiting for GDDR instance %d to run %s",
+				timeout_ms, gddr_inst, op_desc);
 			return -ETIMEDOUT;
 		}
 		k_msleep(1);
@@ -587,7 +590,7 @@ static int StartHwMemtest(uint8_t gddr_inst, uint32_t addr_bits, uint32_t start_
 static int CheckHwMemtestResult(uint8_t gddr_inst, k_timepoint_t timeout)
 {
 	/* This should only be called after StartHwMemtest() has already been called. */
-	int32_t ret = wait_mrisc_not_busy(gddr_inst, timeout, "memtest");
+	int32_t ret = wait_mrisc_not_busy(gddr_inst, timeout, MRISC_MEMTEST_TIMEOUT, "memtest");
 
 	if (ret != 0) {
 		gddr_bist.failed |= BIT(gddr_inst);
@@ -1095,42 +1098,126 @@ static int gddr_training(void)
 	return 0;
 }
 
+/* Bit N set: GDDR instance N did not take or did not complete its most recent MRISC message. */
+static uint32_t mrisc_failed_mask;
+
+/* Bit N set: GDDR instance N's PHY is powered down. A bit only changes when that instance
+ * completes a PHY wakeup or powerdown, so each instance's bit is the state its MRISC actually
+ * reached, even when another instance did not respond to the same request.
+ */
+static uint32_t mrisc_phy_off_mask;
+
+/* Send a message to the given instances and wait for each to complete it.
+ *
+ * *failed_out receives every instance in instance_mask that did not complete this message.
+ *
+ * Returns 0 if every instance that was responding before this message completed it. An instance
+ * already marked in mrisc_failed_mask is still sent the message, but not completing it again is
+ * not an error: that was reported when it stopped responding. Otherwise returns -EBUSY if a
+ * previously responding instance's mailbox was occupied, else -ETIMEDOUT.
+ */
 static int32_t mrisc_message(uint32_t op_code, uint32_t instance_mask, uint32_t timeout_ms,
-			     const char *op_desc)
+			     const char *op_desc, uint32_t *failed_out)
 {
+	uint32_t pending_mask = 0U;
+	uint32_t busy_mask = 0U;      /* Mailbox still occupied, so the message was not posted */
+	uint32_t timed_out_mask = 0U; /* Posted, but not completed before the deadline */
+
+	/* Post the message to every instance whose mailbox is free. A mailbox that is still
+	 * occupied belongs to an MRISC that never serviced an earlier message (held in reset,
+	 * hung, or crashed). Record it and keep going so the other instances still get the
+	 * message.
+	 */
 	for (uint8_t gddr_inst = 0U; gddr_inst < NUM_GDDR; gddr_inst++) {
-		if (IS_BIT_SET(instance_mask, gddr_inst)) {
-
-			int ret = check_mrisc_busy(gddr_inst);
-
-			if (ret != 0) {
-				return ret;
-			}
-			MriscRegWrite32(gddr_inst, MRISC_MSG_REGISTER, op_code);
+		if (!IS_BIT_SET(instance_mask, gddr_inst)) {
+			continue;
 		}
+
+		/* Read the mailbox directly rather than through check_mrisc_busy(), which warns
+		 * every time. A dead MRISC is reported once, below.
+		 */
+		if (MriscRegRead32(gddr_inst, MRISC_MSG_REGISTER) != MRISC_MSG_TYPE_NONE) {
+			busy_mask |= BIT(gddr_inst);
+			continue;
+		}
+		MriscRegWrite32(gddr_inst, MRISC_MSG_REGISTER, op_code);
+		pending_mask |= BIT(gddr_inst);
 	}
 	k_timepoint_t timeout = sys_timepoint_calc(K_MSEC(timeout_ms));
 
+	/* Wait only on the instances that were posted to. The deadline is shared, so once it
+	 * has expired each remaining instance is still read once and passes if it is done.
+	 */
 	for (uint8_t gddr_inst = 0U; gddr_inst < NUM_GDDR; gddr_inst++) {
-		if (IS_BIT_SET(instance_mask, gddr_inst)) {
+		if (!IS_BIT_SET(pending_mask, gddr_inst)) {
+			continue;
+		}
 
-			int ret = wait_mrisc_not_busy(gddr_inst, timeout, op_desc);
-
-			if (ret != 0) {
-				return ret;
-			}
+		if (wait_mrisc_not_busy(gddr_inst, timeout, timeout_ms, op_desc) != 0) {
+			timed_out_mask |= BIT(gddr_inst);
 		}
 	}
 
+	uint32_t failed_mask = busy_mask | timed_out_mask;
+
+	/* Report an instance only when it goes from responding to not responding, so a dead
+	 * MRISC is logged, and fails the message, once rather than on every message.
+	 */
+	uint32_t newly_failed = failed_mask & ~mrisc_failed_mask;
+
+	/* Log errors for only newly failed instances */
+	for (uint8_t gddr_inst = 0U; gddr_inst < NUM_GDDR; gddr_inst++) {
+		if (IS_BIT_SET(newly_failed, gddr_inst)) {
+			LOG_ERR("GDDR %d MRISC is not responding to %s; a reset is needed",
+				gddr_inst, op_desc);
+		}
+	}
+	/* Update global failed mask with new failures */
+	mrisc_failed_mask = (mrisc_failed_mask & ~instance_mask) | failed_mask;
+	*failed_out = failed_mask;
+
+	if ((newly_failed & busy_mask) != 0U) {
+		return -EBUSY;
+	}
+	if ((newly_failed & timed_out_mask) != 0U) {
+		return -ETIMEDOUT;
+	}
 	return 0;
+}
+
+/* Send a PHY wakeup or powerdown to the given instances and record the new power state of each
+ * one that completed it. An instance that did not complete it keeps its previous state.
+ */
+static int32_t mrisc_set_phy_power(bool on, uint32_t instance_mask)
+{
+	uint32_t op_code = on ? MRISC_MSG_TYPE_PHY_WAKEUP : MRISC_MSG_TYPE_PHY_POWERDOWN;
+	uint32_t failed_mask;
+	int32_t ret = mrisc_message(op_code, instance_mask, MRISC_POWER_SETTING_TIMEOUT_MS,
+				    "power_setting", &failed_mask);
+	uint32_t done_mask = instance_mask & ~failed_mask;
+
+	if (on) {
+		mrisc_phy_off_mask &= ~done_mask;
+	} else {
+		mrisc_phy_off_mask |= done_mask;
+	}
+
+	return ret;
 }
 
 int32_t set_mrisc_power_setting(bool on)
 {
-	uint32_t op_code = on ? MRISC_MSG_TYPE_PHY_WAKEUP : MRISC_MSG_TYPE_PHY_POWERDOWN;
+	return mrisc_set_phy_power(on, GetDramMask());
+}
 
-	return mrisc_message(op_code, GetDramMask(), MRISC_POWER_SETTING_TIMEOUT_MS,
-			     "power_setting");
+uint32_t get_mrisc_failed_mask(void)
+{
+	return mrisc_failed_mask;
+}
+
+uint32_t get_mrisc_phy_off_mask(void)
+{
+	return mrisc_phy_off_mask;
 }
 
 SYS_INIT_APP(gddr_training);
@@ -1153,19 +1240,18 @@ static void assert_mrisc_soft_reset(uint8_t gddr_inst)
  * @brief Toggle GDDR MRISC reset, re-train, and re-run BIST
  *
  * Sequence:
- *   1) Assert MRISC soft reset
- *   2) Release MRISC reset
- *   3) Wait for GDDR training completion
- *   4) Re-run BIST
- *   5) If PHY was powered down, issue PHY wakeup
+ *   1) If this instance's PHY was powered down, issue PHY wakeup to it (skipped when its MRISC
+ *      is not responding)
+ *   2) Assert MRISC soft reset
+ *   3) Release MRISC reset
+ *   4) Wait for GDDR training completion
+ *   5) Re-run BIST
+ *   6) If this instance's PHY was powered down, issue PHY powerdown to it
  */
 static uint8_t toggle_gddr_reset(const union request *req, struct response *rsp)
 {
 	uint32_t gddr_inst = req->gddr_reset.gddr_inst;
-	bool original_mrisc_state;
 	int rc;
-
-	bh_power_state_get(BH_POWER_DOMAIN_MRISC, &original_mrisc_state);
 
 	if (gddr_inst >= NUM_GDDR) {
 		rsp->data[1] = GDDR_RESET_ERR_INVALID_INST;
@@ -1185,8 +1271,16 @@ static uint8_t toggle_gddr_reset(const union request *req, struct response *rsp)
 	gddr_bist.complete &= ~BIT(gddr_inst);
 	gddr_bist.failed &= ~BIT(gddr_inst);
 
-	if (!original_mrisc_state) {
-		rc = set_mrisc_power_setting(true);
+	/* Only this instance is woken and powered down again, so the reset neither depends on
+	 * nor disturbs the other instances.
+	 */
+	bool phy_was_off = IS_BIT_SET(mrisc_phy_off_mask, gddr_inst);
+
+	/* An MRISC that is not servicing its mailbox cannot take the wakeup, and the reset is
+	 * what recovers it, so go straight to the reset.
+	 */
+	if (phy_was_off && !IS_BIT_SET(mrisc_failed_mask, gddr_inst)) {
+		rc = mrisc_set_phy_power(true, BIT(gddr_inst));
 		if (rc < 0) {
 			rsp->data[1] = GDDR_RESET_ERR_POWERDOWN;
 			return 1;
@@ -1220,8 +1314,16 @@ static uint8_t toggle_gddr_reset(const union request *req, struct response *rsp)
 		return 1;
 	}
 
-	if (!original_mrisc_state) {
-		rc = set_mrisc_power_setting(false);
+	/* The MRISC came out of reset and completed the memtest message, so it is servicing its
+	 * mailbox again. Cleared before the powerdown below so that a failure there is reported
+	 * as new.
+	 */
+	mrisc_failed_mask &= ~BIT(gddr_inst);
+	/* Training leaves the PHY powered. */
+	mrisc_phy_off_mask &= ~BIT(gddr_inst);
+
+	if (phy_was_off) {
+		rc = mrisc_set_phy_power(false, BIT(gddr_inst));
 		if (rc < 0) {
 			rsp->data[1] = GDDR_RESET_ERR_POWERDOWN;
 			return 1;

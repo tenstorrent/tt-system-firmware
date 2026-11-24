@@ -658,6 +658,20 @@ typedef union {
 #define TAG_EFUSE_HARVESTED_L2CPU 98
 
 /**
+ * @brief GDDR instances whose MRISC is not servicing its mailbox.
+ *
+ * Bit i is set when GDDR instance i did not take, or did not complete, the most recent MRISC
+ * message (PHY wakeup or powerdown). This means its MRISC is held in reset, hung, or crashed;
+ * the instance has stopped following power state changes and the chip needs a reset. The bit
+ * clears once the instance completes a later message, or a GDDR reset of the instance
+ * succeeds.
+ *
+ * The value only changes when an MRISC message is sent, so an MRISC that dies between power
+ * state changes is not reported until the next one.
+ */
+#define TAG_GDDR_MRISC_UNRESPONSIVE 99
+
+/**
  * @brief Substrate version information.
  *
  * This tag provides details about the substrate version of the substrate used in the ASIC.

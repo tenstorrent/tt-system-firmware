@@ -30,6 +30,7 @@ Major enhancements with this release include:
 - Add the `TAG_EFUSE_HARVESTED_ETH` (97) telemetry entry, a bitmap of the Ethernet instances harvested by efuse.
 - Add the `TAG_EFUSE_HARVESTED_L2CPU` (98) telemetry entry, a bitmap of the L2CPU clusters harvested by efuse.
 - Add `TAG_GDDR_MRISC_TRANSLATED_ROW` (87): the row of the MRISC FW port within each translated GDDR slot, one nibble per slot. With `HARVEST_UNIFORM` it is `0xF0200202` with one GDDR harvested and `0x20200202` with none.
+- Report GDDR instances whose MRISC is not servicing its mailbox in telemetry at `TAG_GDDR_MRISC_UNRESPONSIVE` (tag 99), one bit per instance. A set bit means that instance has stopped following power state changes and the chip needs a reset.
 
 ## Grendel
 

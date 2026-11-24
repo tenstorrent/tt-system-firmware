@@ -201,7 +201,8 @@ static struct telemetry_table telemetry_table = {
 		[91] = {TAG_EFUSE_HARVESTED_GDDR, TELEM_OFFSET(TAG_EFUSE_HARVESTED_GDDR)},
 		[92] = {TAG_EFUSE_HARVESTED_ETH, TELEM_OFFSET(TAG_EFUSE_HARVESTED_ETH)},
 		[93] = {TAG_EFUSE_HARVESTED_L2CPU, TELEM_OFFSET(TAG_EFUSE_HARVESTED_L2CPU)},
-		[94] = {TAG_SUBSTRATE_VERSION, TELEM_OFFSET(TAG_SUBSTRATE_VERSION)},
+		[94] = {TAG_GDDR_MRISC_UNRESPONSIVE, TELEM_OFFSET(TAG_GDDR_MRISC_UNRESPONSIVE)},
+		[95] = {TAG_SUBSTRATE_VERSION, TELEM_OFFSET(TAG_SUBSTRATE_VERSION)},
 	},
 };
 /* clang-format on */
@@ -303,6 +304,7 @@ static void UpdateGddrTelemetry(void)
 	telemetry[TAG_GDDR_UNCORR_ERRS] = uncorr_errs;
 	telemetry[TAG_GDDR_STATUS] = status;
 	telemetry[TAG_GDDR_SPEED] = speed;
+	telemetry[TAG_GDDR_MRISC_UNRESPONSIVE] = get_mrisc_failed_mask();
 }
 
 /* Pack per-instance GDDR die temperatures into the host telemetry wire format. Each word holds

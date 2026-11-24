@@ -22,7 +22,9 @@
 #include "clock_wave.h"
 #include "cm2dm_msg.h"
 #include "noc_init.h"
+#include "noc2axi.h"
 #include "aiclk_ppm.h"
+#include "gddr.h"
 
 #include "reg_mock.h"
 #include "telemetry.h"
@@ -279,6 +281,181 @@ ZTEST(msgqueue, test_msgqueue_power_settings_cmd)
 	zexpect_equal(clock_control_get_status(
 			      pll4, (clock_control_subsys_t)CLOCK_CONTROL_TT_BH_CLOCK_L2CPUCLK_3),
 		      CLOCK_CONTROL_STATUS_OFF);
+}
+
+/* Every GDDR MRISC mailbox reads back as still holding an earlier message. */
+static uint32_t ReadReg_mrisc_busy_fake(uint32_t addr)
+{
+	const uint32_t mrisc_tlb = 13U;
+	const uint32_t mrisc_msg_reg = ARC_NOC0_BASE_ADDR + (mrisc_tlb << NOC_TLB_LOG_SIZE) +
+				       (MRISC_MSG_REGISTER & NOC_TLB_WINDOW_ADDR_MASK);
+
+	if (addr == mrisc_msg_reg) {
+		return MRISC_MSG_TYPE_PHY_POWERDOWN;
+	}
+
+	return 0;
+}
+
+/* An unresponsive MRISC must be reported to the host, not swallowed. */
+ZTEST(msgqueue, test_msgqueue_power_settings_mrisc_failure)
+{
+	ReadReg_fake.custom_fake = ReadReg_mrisc_busy_fake;
+
+	/* LSB to MSB:
+	 * 0x21: TT_SMC_MSG_POWER_SETTING
+	 * 0x02: 2 power flags valid, 0 power settings valid
+	 * 0x0002: max_ai_clk off, mrisc power on
+	 */
+	req.data[0] = 0x00020221;
+	push_msg_failure();
+
+	zexpect_equal(rsp.data[0], 1);
+	zexpect_not_equal(rsp.data[1], 0);
+	zexpect_equal(rsp.data[1], get_mrisc_failed_mask());
+
+	/* Once the MRISCs respond again the same request succeeds and the mask clears. */
+	RESET_FAKE(ReadReg);
+	push_msg_success();
+	zexpect_equal(get_mrisc_failed_mask(), 0U);
+}
+
+#define MRISC_WINDOW_ADDR(addr)                                                                    \
+	(ARC_NOC0_BASE_ADDR + (13U << NOC_TLB_LOG_SIZE) + ((addr) & NOC_TLB_WINDOW_ADDR_MASK))
+
+static const uint8_t reset_gddr_inst = 2U;
+static uint32_t mrisc_mailbox_reads;
+static uint32_t phy_wakeups;
+static uint32_t phy_powerdowns;
+
+/* The mailboxes are read once each, in instance order, before a message is posted. Only the
+ * read that belongs to reset_gddr_inst finds an earlier message still there.
+ */
+static uint32_t ReadReg_one_mrisc_busy_fake(uint32_t addr)
+{
+	if (addr == MRISC_WINDOW_ADDR(MRISC_MSG_REGISTER)) {
+		if (mrisc_mailbox_reads++ == reset_gddr_inst) {
+			return MRISC_MSG_TYPE_PHY_POWERDOWN;
+		}
+	}
+
+	return 0;
+}
+
+/* An MRISC that comes out of reset trained, publishes MRISC 2.18 telemetry, takes messages and
+ * passes its memory test.
+ */
+static uint32_t ReadReg_gddr_reset_fake(uint32_t addr)
+{
+	static const gddr_telemetry_table_t table = {
+		.telemetry_table_version = GDDR_TELEMETRY_TABLE_T_VERSION,
+		.mrisc_fw_version_major = 2,
+		.mrisc_fw_version_minor = 18,
+	};
+	const uint32_t table_addr = MRISC_WINDOW_ADDR(GDDR_TELEMETRY_TABLE_ADDR);
+
+	if (addr == MRISC_WINDOW_ADDR(MRISC_INIT_STATUS)) {
+		return MRISC_INIT_FINISHED;
+	}
+	if (addr >= table_addr && addr < table_addr + sizeof(table)) {
+		uint32_t word;
+
+		memcpy(&word, (const uint8_t *)&table + (addr - table_addr), sizeof(word));
+		return word;
+	}
+
+	return 0;
+}
+
+static void WriteReg_count_phy_msgs_fake(uint32_t addr, uint32_t value)
+{
+	if (addr == MRISC_WINDOW_ADDR(MRISC_MSG_REGISTER)) {
+		if (value == MRISC_MSG_TYPE_PHY_WAKEUP) {
+			phy_wakeups++;
+		} else if (value == MRISC_MSG_TYPE_PHY_POWERDOWN) {
+			phy_powerdowns++;
+		}
+	}
+}
+
+/* Put every MRISC back to responding with its PHY on, whatever a test left behind. */
+static void all_mriscs_responding(void)
+{
+	RESET_FAKE(ReadReg);
+	RESET_FAKE(WriteReg);
+	zassert_ok(set_mrisc_power_setting(true));
+	mrisc_mailbox_reads = 0U;
+}
+
+/* Reset reset_gddr_inst and count the PHY power messages the reset sends. */
+static void push_gddr_reset(void)
+{
+	ReadReg_fake.custom_fake = ReadReg_gddr_reset_fake;
+	WriteReg_fake.custom_fake = WriteReg_count_phy_msgs_fake;
+	phy_wakeups = 0U;
+	phy_powerdowns = 0U;
+
+	req.data[0] = TT_SMC_MSG_TOGGLE_GDDR_RESET;
+	req.data[1] = reset_gddr_inst;
+	push_msg_success();
+}
+
+/* A successful reset clears the instance from the unresponsive mask. */
+ZTEST(msgqueue, test_msgqueue_gddr_reset_clears_unresponsive)
+{
+	all_mriscs_responding();
+
+	ReadReg_fake.custom_fake = ReadReg_one_mrisc_busy_fake;
+	zexpect_equal(set_mrisc_power_setting(true), -EBUSY);
+	zexpect_equal(get_mrisc_failed_mask(), BIT(reset_gddr_inst));
+
+	push_gddr_reset();
+
+	zexpect_equal(get_mrisc_failed_mask(), 0U);
+	/* Its PHY was on, so the reset sends no PHY power messages. */
+	zexpect_equal(phy_wakeups, 0U);
+	zexpect_equal(phy_powerdowns, 0U);
+	zexpect_equal(get_mrisc_phy_off_mask(), 0U);
+
+	all_mriscs_responding();
+}
+
+/* With the PHYs off, the reset wakes and powers down its own instance only. */
+ZTEST(msgqueue, test_msgqueue_gddr_reset_phy_off_one_instance)
+{
+	all_mriscs_responding();
+	zassert_ok(set_mrisc_power_setting(false));
+
+	push_gddr_reset();
+
+	zexpect_equal(phy_wakeups, 1U);
+	zexpect_equal(phy_powerdowns, 1U);
+	zexpect_equal(get_mrisc_phy_off_mask(), GetDramMask());
+
+	all_mriscs_responding();
+}
+
+/* An unresponsive MRISC cannot take the wakeup, so the reset goes ahead without it. */
+ZTEST(msgqueue, test_msgqueue_gddr_reset_phy_off_unresponsive)
+{
+	all_mriscs_responding();
+	zassert_ok(set_mrisc_power_setting(false));
+
+	/* reset_gddr_inst misses the wakeup: it stays off and is marked unresponsive. */
+	mrisc_mailbox_reads = 0U;
+	ReadReg_fake.custom_fake = ReadReg_one_mrisc_busy_fake;
+	zexpect_equal(set_mrisc_power_setting(true), -EBUSY);
+	zexpect_equal(get_mrisc_phy_off_mask(), BIT(reset_gddr_inst));
+
+	push_gddr_reset();
+
+	zexpect_equal(phy_wakeups, 0U);
+	zexpect_equal(get_mrisc_failed_mask(), 0U);
+	/* It is put back in the powered down state it was in. */
+	zexpect_equal(phy_powerdowns, 1U);
+	zexpect_equal(get_mrisc_phy_off_mask(), BIT(reset_gddr_inst));
+
+	all_mriscs_responding();
 }
 
 ZTEST(msgqueue, test_msgqueue_power_settings_with_go_busy)
