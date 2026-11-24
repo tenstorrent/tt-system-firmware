@@ -11,3 +11,8 @@ target_sources(app PRIVATE
 target_include_directories(app PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../../drivers/pmci/pldm
 )
+
+# The fw_update_bad_uuid scenario: the firmware device is built in but fails to start
+if(FWU_INIT_FAILS)
+  target_compile_definitions(app PRIVATE FWU_INIT_FAILS)
+endif()
