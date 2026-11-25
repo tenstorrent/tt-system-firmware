@@ -43,8 +43,7 @@
 #define READ_IOUT                      0x8C
 #define READ_IOUT_DATA_BYTE_SIZE       2
 #define READ_IOUT_DIRECT_MASK          0x3FFF  /* 14-bit raw IOUT field */
-#define GDDRIO_IOUT_LSB_A              0.0625f /* 62.5 mA per LSB */
-#define GDDR_IO_RAIL_VOLTAGE           1.35f   /* V - fixed IO rail supply */
+#define MPS_IOUT_LSB_A                 0.0625f /* 62.5 mA per LSB */
 #define READ_POUT                      0x96
 #define READ_POUT_DATA_BYTE_SIZE       2
 #define OPERATION                      0x1
@@ -90,8 +89,36 @@ static float ConvertLinear11ToFloat(uint16_t value)
 /* GDDR IO regulators report READ_IOUT as a direct 14-bit value, 62.5 mA/LSB. */
 static float ConvertGddrIoCurrentToFloat(uint16_t value)
 {
-	return (value & READ_IOUT_DIRECT_MASK) * GDDRIO_IOUT_LSB_A;
+	return (value & READ_IOUT_DIRECT_MASK) * MPS_IOUT_LSB_A;
 }
+
+/* MPM3695 modules report READ_IOUT as a signed direct value, 62.5 mA/LSB. */
+static float ConvertMpm3695CurrentToFloat(uint16_t value)
+{
+	return (int16_t)value * MPS_IOUT_LSB_A;
+}
+
+struct rail_monitor {
+	uint8_t addr;
+	float (*convert_iout)(uint16_t value);
+	/* Nominal output in V. The MPM3695 READ_VOUT reports the feedback node scaled by
+	 * VOUT_SCALE_LOOP, which is left at its default rather than matched to each rail's
+	 * divider, so it is not the rail output.
+	 */
+	float voltage;
+};
+
+/* VCOREM is not listed: read it with GetVcoremCurrent() and GetVcoremVoltage() */
+static const struct rail_monitor rail_monitors[POWER_RAIL_COUNT] = {
+	[POWER_RAIL_GDDR_IO_WEST] = {GDDRIO_WEST_ADDR, ConvertGddrIoCurrentToFloat, 1.35f},
+	[POWER_RAIL_GDDR_IO_EAST] = {GDDRIO_EAST_ADDR, ConvertGddrIoCurrentToFloat, 1.35f},
+	[POWER_RAIL_SERDES_VDDL] = {SERDES_VDDL_ADDR, ConvertMpm3695CurrentToFloat, 0.75f},
+	[POWER_RAIL_SERDES_VDD] = {SERDES_VDD_ADDR, ConvertMpm3695CurrentToFloat, 0.75f},
+	[POWER_RAIL_SERDES_VDDH] = {SERDES_VDDH_ADDR, ConvertMpm3695CurrentToFloat, 1.2f},
+	[POWER_RAIL_GDDR_VDDR] = {GDDR_VDDR_ADDR, ConvertMpm3695CurrentToFloat, 0.85f},
+	[POWER_RAIL_GDDR_VDDA_EAST] = {GDDR_VDDA_EAST_ADDR, ConvertMpm3695CurrentToFloat, 0.85f},
+	[POWER_RAIL_GDDR_VDDA_WEST] = {GDDR_VDDA_WEST_ADDR, ConvertMpm3695CurrentToFloat, 0.85f},
+};
 
 /* The function returns the core current in A. */
 float GetVcoreCurrent(void)
@@ -104,38 +131,66 @@ float GetVcoreCurrent(void)
 	return ConvertLinear11ToFloat(iout);
 }
 
-/* The function returns the GDDR west IO rail current in A. */
-float GetGddrWestIoCurrent(void)
+/* Reads the VCOREM output current in A. Returns 0 on success or the I2C error, in which case
+ * *current is not written.
+ */
+uint32_t GetVcoremCurrent(float *current)
 {
-	I2CInit(I2CMst, GDDRIO_WEST_ADDR, I2CFastMode, PMBUS_MST_ID);
 	uint16_t iout;
+	uint32_t err;
 
-	I2CReadBytes(PMBUS_MST_ID, READ_IOUT, PMBUS_CMD_BYTE_SIZE, (uint8_t *)&iout,
-		     READ_IOUT_DATA_BYTE_SIZE, PMBUS_FLIP_BYTES);
-	return ConvertGddrIoCurrentToFloat(iout);
+	I2CInit(I2CMst, P0V8_VCOREM_ADDR, I2CFastMode, PMBUS_MST_ID);
+	err = I2CReadBytes(PMBUS_MST_ID, READ_IOUT, PMBUS_CMD_BYTE_SIZE, (uint8_t *)&iout,
+			   READ_IOUT_DATA_BYTE_SIZE, PMBUS_FLIP_BYTES);
+	if (err) {
+		return err;
+	}
+
+	*current = MAX(ConvertLinear11ToFloat(iout), 0.0f);
+	return 0;
 }
 
-/* The function returns the GDDR east IO rail current in A. */
-float GetGddrEastIoCurrent(void)
+/* Reads the VCOREM output voltage in V. Returns 0 on success or the I2C error, in which case
+ * *voltage is not written.
+ */
+uint32_t GetVcoremVoltage(float *voltage)
 {
-	I2CInit(I2CMst, GDDRIO_EAST_ADDR, I2CFastMode, PMBUS_MST_ID);
+	uint16_t vout;
+	uint32_t err;
+
+	I2CInit(I2CMst, P0V8_VCOREM_ADDR, I2CFastMode, PMBUS_MST_ID);
+	err = I2CReadBytes(PMBUS_MST_ID, READ_VOUT, PMBUS_CMD_BYTE_SIZE, (uint8_t *)&vout,
+			   READ_VOUT_DATA_BYTE_SIZE, PMBUS_FLIP_BYTES);
+	if (err) {
+		return err;
+	}
+
+	/* MAX20816 READ_VOUT is 0.5 mV per LSB, see i2c_get_max20816() */
+	*voltage = vout * 0.5f * 0.001f;
+	return 0;
+}
+
+/* Reads the output power in W of a monitored rail other than VCOREM. Returns 0 on success or
+ * the I2C error, in which case *power is not written (e.g. the regulator is not fitted on this
+ * board).
+ */
+uint32_t GetRailPower(enum power_rail rail, float *power)
+{
+	const struct rail_monitor *monitor = &rail_monitors[rail];
 	uint16_t iout;
+	uint32_t err;
 
-	I2CReadBytes(PMBUS_MST_ID, READ_IOUT, PMBUS_CMD_BYTE_SIZE, (uint8_t *)&iout,
-		     READ_IOUT_DATA_BYTE_SIZE, PMBUS_FLIP_BYTES);
-	return ConvertGddrIoCurrentToFloat(iout);
-}
+	__ASSERT_NO_MSG(rail != POWER_RAIL_VCOREM && rail < POWER_RAIL_COUNT);
 
-/* The function returns the GDDR west IO rail power in W. */
-float GetGddrWestIoPower(void)
-{
-	return GetGddrWestIoCurrent() * GDDR_IO_RAIL_VOLTAGE;
-}
+	I2CInit(I2CMst, monitor->addr, I2CFastMode, PMBUS_MST_ID);
+	err = I2CReadBytes(PMBUS_MST_ID, READ_IOUT, PMBUS_CMD_BYTE_SIZE, (uint8_t *)&iout,
+			   READ_IOUT_DATA_BYTE_SIZE, PMBUS_FLIP_BYTES);
+	if (err) {
+		return err;
+	}
 
-/* The function returns the GDDR east IO rail power in W. */
-float GetGddrEastIoPower(void)
-{
-	return GetGddrEastIoCurrent() * GDDR_IO_RAIL_VOLTAGE;
+	*power = MAX(monitor->convert_iout(iout), 0.0f) * monitor->voltage;
+	return 0;
 }
 
 /* The function returns the core power in W. */

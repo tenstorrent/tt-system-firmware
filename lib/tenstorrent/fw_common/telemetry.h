@@ -558,12 +558,69 @@ typedef union {
  */
 #define TAG_EVENT_RING_ADDR 86
 
+/**
+ * @brief VCOREM rail power in milliwatts.
+ *
+ * Derived as READ_IOUT x READ_VOUT from the MAX20816 regulator. READ_POUT is not used
+ * because it reads about twice IOUT x VOUT on this rail.
+ */
+#define TAG_VCOREM_POWER 88
+
+/**
+ * @brief SERDES VDDL rail power in milliwatts.
+ *
+ * Derived from the regulator's output current and the nominal 0.75 V rail voltage.
+ * 0 if the rail is not monitored on this board.
+ */
+#define TAG_SERDES_VDDL_POWER 89
+
+/**
+ * @brief SERDES VDD rail power in milliwatts.
+ *
+ * Derived from the regulator's output current and the nominal 0.75 V rail voltage.
+ * 0 if the rail is not monitored on this board, e.g. the p300 left ASIC, which shares the
+ * right ASIC's regulator.
+ */
+#define TAG_SERDES_VDD_POWER 90
+
+/**
+ * @brief SERDES VDDH rail power in milliwatts.
+ *
+ * Derived from the regulator's output current and the nominal 1.2 V rail voltage.
+ * 0 if the rail is not monitored on this board.
+ */
+#define TAG_SERDES_VDDH_POWER 91
+
+/**
+ * @brief GDDR VDDR rail power in milliwatts.
+ *
+ * Derived from the regulator's output current and the nominal 0.85 V rail voltage.
+ * 0 if the rail is not monitored on this board.
+ */
+#define TAG_GDDR_VDDR_POWER 92
+
+/**
+ * @brief GDDR east VDDA rail power in milliwatts.
+ *
+ * Derived from the regulator's output current and the nominal 0.85 V rail voltage.
+ * 0 if the rail is not monitored on this board.
+ */
+#define TAG_GDDR_VDDA_EAST_POWER 93
+
+/**
+ * @brief GDDR west VDDA rail power in milliwatts.
+ *
+ * Derived from the regulator's output current and the nominal 0.85 V rail voltage.
+ * 0 if the rail is not monitored on this board.
+ */
+#define TAG_GDDR_VDDA_WEST_POWER 94
+
 /** @} */ /* end of telemetry_tag group */
 
 /* Not a real tag, signifies the last tag in the list.
  * MUST be incremented if new tags are defined.
  */
-#define TAG_COUNT 87
+#define TAG_COUNT 99
 
 /** @brief Default periodic telemetry update interval in milliseconds. */
 #define TELEM_UPDATE_INTERVAL_DEFAULT_MS 100
