@@ -76,6 +76,9 @@ enum tt_smc_msg {
 	/** @brief @ref set_asic_host_fmax_rqst "Set ASIC fmax request" */
 	TT_SMC_MSG_SET_ASIC_HOST_FMAX = 0x23,
 
+	/** @brief @ref noc_transaction_rqst "ARC-originated NOC transaction request" */
+	TT_SMC_MSG_NOC_TRANSACTION = 0x25,
+
 	/** @brief @ref get_freq_curve_from_voltage_rqst "Frequency Curve from Voltage Request"*/
 	TT_SMC_MSG_GET_FREQ_CURVE_FROM_VOLTAGE = 0x30,
 
