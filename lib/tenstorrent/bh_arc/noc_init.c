@@ -592,6 +592,16 @@ static struct NocTranslation ComputeNocTranslation(unsigned int pcie_instance,
 	return noc0;
 }
 
+/* Call after translation[] and noc_translation_enabled are updated. */
+static void UpdateTelemetryTranslation(void)
+{
+	UpdateTelemetryNocTranslation(noc_translation_enabled);
+#ifndef CONFIG_TT_SMC_RECOVERY
+	/* Recovery does not load MRISC FW. */
+	UpdateTelemetryGddrMriscTranslatedRow(get_gddr_mrisc_translated_rows());
+#endif
+}
+
 /* This function assumes that NOC translation is disabled (or identity on 17x12) for the ARC node
  * when called.
  */
@@ -603,9 +613,9 @@ void InitNocTranslation(unsigned int pcie_instance, uint16_t bad_tensix_cols, ui
 
 	ProgramNocTranslation();
 
-	UpdateTelemetryNocTranslation(true);
-
 	noc_translation_enabled = true;
+
+	UpdateTelemetryTranslation();
 }
 
 uint8_t GetBadGddr(void)
@@ -760,9 +770,9 @@ void ClearNocTranslation(void)
 
 	ProgramNocTranslation();
 
-	UpdateTelemetryNocTranslation(false);
-
 	noc_translation_enabled = false;
+
+	UpdateTelemetryTranslation();
 }
 
 /**

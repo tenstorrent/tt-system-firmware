@@ -88,6 +88,12 @@ void UpdateTelemetryNocTranslation(bool translation_enabled)
 	telemetry_set(TAG_NOC_TRANSLATION, translation_enabled);
 }
 
+void UpdateTelemetryGddrMriscTranslatedRow(uint32_t rows)
+{
+	/* Note that this may be called before init_telemetry. */
+	telemetry_set(TAG_GDDR_MRISC_TRANSLATED_ROW, rows);
+}
+
 void UpdateTelemetryBoardPowerLimit(uint32_t power_limit)
 {
 	telemetry_set(TAG_BOARD_POWER_LIMIT, power_limit);
