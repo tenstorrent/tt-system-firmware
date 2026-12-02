@@ -134,7 +134,18 @@ struct gddr_temps {
 int get_gddr_temps(struct gddr_temps *temps);
 
 /**
+ * @brief Compute the noc2axi ports returned by get_gddr_mrisc_noc2axi_port().
+ *
+ * Depends on the fw_table dram_table.mrisc_port_layout and, for HARVEST_UNIFORM, on GDDR
+ * harvesting, so it must run after harvesting is calculated. InitMrisc calls it first.
+ */
+void init_gddr_mrisc_noc2axi_ports(void);
+
+/**
  * @brief Get the noc2axi port MRISC FW is loaded on for a GDDR instance.
+ *
+ * Valid once init_gddr_mrisc_noc2axi_ports() has run. It does not follow
+ * TT_SMC_MSG_DEBUG_NOC_TRANSLATION.
  *
  * @param [in] gddr_inst GDDR controller instance (0 - @ref NUM_GDDR - 1).
  * @return noc2axi port index (0, 1 or 2).
