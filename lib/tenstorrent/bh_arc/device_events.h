@@ -27,8 +27,26 @@
 #define EVENT_RING_VERSION     1
 #define EVENT_RING_NUM_ENTRIES 64
 
-/** @brief Firmware event types are 0x0000-0x7FFF; 0x8000-0xFFFF belong to the host driver. */
-#define EVENT_TYPE_FW_MAX 0x7FFF
+/**
+ * @name Event type ranges
+ *
+ * The type says what happened. Ranges are split by who assigns the numbers, so producers
+ * cannot collide:
+ *
+ * - 0x0000-0x0FFF: ARC firmware's own events, defined in this header.
+ * - 0x1000-0x1FFF: events raised by tt-metal firmware or kernels on any core (Tensix,
+ *   ERISC, DRISC). tt-metal assigns these; ARC forwards them unchanged.
+ * - 0x2000-0x7FFF: spare, reserved for future producers.
+ * - 0x8000-0xFFFF: the host driver (KMD).
+ * @{
+ */
+#define EVENT_TYPE_ARC_MIN   0x0000
+#define EVENT_TYPE_ARC_MAX   0x0FFF
+#define EVENT_TYPE_METAL_MIN 0x1000
+#define EVENT_TYPE_METAL_MAX 0x1FFF
+/** @brief Highest firmware event type; 0x8000 and up belong to the host driver. */
+#define EVENT_TYPE_FW_MAX    0x7FFF
+/** @} */
 
 /** @brief Event type reserved for test messages */
 #define EVENT_TYPE_TEST 0x0000
@@ -41,10 +59,43 @@
 #define EVENT_TYPE_EVENTS_SUPPRESSED 0x0001
 
 /**
- * @brief Encode a tile as an event source: its translated NOC coordinates, packed as in
+ * @name Event sources
+ *
+ * The source says who raised the event, separately from the type. Bits 15:12 are the kind
+ * of sender and bits 11:0 identify the sender within that kind. Kind 0 means no particular
+ * source, so a record whose producer did not fill in the source cannot be read as a tile at
+ * (0, 0). Kinds 4-15 are reserved.
+ * @{
+ */
+#define EVENT_SOURCE_KIND_SHIFT 12
+#define EVENT_SOURCE_ID_MASK    0x0FFF
+
+/** @brief No particular source; the ID is 0. */
+#define EVENT_SOURCE_KIND_NONE 0x0
+/** @brief A tile (Tensix, ERISC, DRISC); the ID is its translated NOC coordinates, packed as in
  * NOC_NODE_ID.
  */
-#define EVENT_SOURCE_TILE(x, y) ((uint16_t)((x) | ((y) << 6)))
+#define EVENT_SOURCE_KIND_TILE 0x1
+/** @brief ARC, for events about ARC or the chip as a whole; the ID is 0. */
+#define EVENT_SOURCE_KIND_ARC  0x2
+/** @brief A GDDR controller, as observed by ARC; the ID is the GDDR instance (0-7). */
+#define EVENT_SOURCE_KIND_GDDR 0x3
+
+/** @brief Build a source from a kind and an ID within it. */
+#define EVENT_SOURCE(kind, id)                                                                     \
+	((uint16_t)(((kind) << EVENT_SOURCE_KIND_SHIFT) | ((id) & EVENT_SOURCE_ID_MASK)))
+/** @brief The kind of sender in @p source, one of EVENT_SOURCE_KIND_* */
+#define EVENT_SOURCE_KIND_OF(source) ((source) >> EVENT_SOURCE_KIND_SHIFT)
+
+/** @brief No particular source. */
+#define EVENT_SOURCE_NONE       EVENT_SOURCE(EVENT_SOURCE_KIND_NONE, 0)
+/** @brief A tile, by its translated NOC coordinates. */
+#define EVENT_SOURCE_TILE(x, y) EVENT_SOURCE(EVENT_SOURCE_KIND_TILE, (x) | ((y) << 6))
+/** @brief ARC, or the chip as a whole. */
+#define EVENT_SOURCE_ARC        EVENT_SOURCE(EVENT_SOURCE_KIND_ARC, 0)
+/** @brief GDDR controller @p inst, as observed by ARC. */
+#define EVENT_SOURCE_GDDR(inst) EVENT_SOURCE(EVENT_SOURCE_KIND_GDDR, (inst))
+/** @} */
 
 /** @brief Most records one @ref TT_SMC_MSG_TEST_EVENT_RECORD may append */
 #define EVENT_RING_TEST_MAX_REPEAT 1024
@@ -53,7 +104,7 @@
 struct event_ring_entry {
 	uint32_t seq;       /**< Firmware sequence number of this record */
 	uint16_t type;      /**< Event type */
-	uint16_t source;    /**< For a tile, @ref EVENT_SOURCE_TILE; else type-specific */
+	uint16_t source;    /**< Who raised it: see @ref EVENT_SOURCE */
 	uint32_t cause;     /**< Type-specific subcode */
 	uint32_t data[3];   /**< Type-specific data */
 	uint64_t timestamp; /**< ARC reference clock (50 MHz, 20 ns ticks) since boot */
