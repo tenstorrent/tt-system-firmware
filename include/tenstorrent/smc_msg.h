@@ -109,8 +109,8 @@ enum tt_smc_msg {
 	/** @brief @ref test_rqst "Test request" */
 	TT_SMC_MSG_TEST = 0x90,
 
-	/** @brief @ref test_event_record_rqst "Test event record request" */
-	TT_SMC_MSG_TEST_EVENT_RECORD = 0x91,
+	/** @brief @ref test_cmd_rqst "Generic test message" */
+	TT_SMC_MSG_TEST_CMD = 0x91,
 
 	/** @brief @ref pcie_dma_transfer_rqst "PCIe DMA chip-to-host transfer request" */
 	TT_SMC_MSG_PCIE_DMA_CHIP_TO_HOST_TRANSFER = 0x9B,
@@ -185,6 +185,12 @@ enum char_submsg_ids {
 	TT_SUB_MSG_SET_GDDR_THERM_TRIP_ENABLED = 0x4,
 	/** @brief Set the periodic telemetry update interval */
 	TT_SUB_MSG_SET_TELEMETRY_UPDATE_INTERVAL = 0x5,
+};
+
+/** @brief Enumeration of test submessage IDs */
+enum test_submsg_ids {
+	/** @brief Append records to the device event ring */
+	TT_SUB_MSG_TEST_EVENT_RECORD = 0x1,
 };
 
 /** @} */
