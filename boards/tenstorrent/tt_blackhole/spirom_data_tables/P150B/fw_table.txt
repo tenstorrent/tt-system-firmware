@@ -36,6 +36,7 @@ feature_enable {
   kernel_throttler_at_floor_en: false
   gddr_therm_trip_en: false
   bypass_cable_fault_detection: false
+  device_events_en: true
 }
 
 fan_table {

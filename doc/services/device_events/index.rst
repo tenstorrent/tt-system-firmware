@@ -17,12 +17,60 @@ tile, the same interrupt that ``tt_pcie_log`` uses for log batches. The MSI carr
 payload. It only means "look for something new": one MSI may cover zero, one or many
 events, and the host must tolerate finding nothing.
 
+Discovery and compatibility
+---------------------------
+
+Firmware reports device events through telemetry feature bits, both bit 4
+(``device_events``):
+
+* ``TAG_FW_CAPABILITIES_0`` (78): this firmware supports device events. Recovery firmware
+  does not.
+* ``TAG_FW_ACTIVE_CONFIG_0`` (79): device events are enabled, which they are when the
+  firmware table sets ``feature_enable.device_events_en``. Firmware publishes the event
+  ring exactly when this bit is set.
+
+The host finds the ring in three steps, and uses it only if all of them succeed:
+
+#. The ``device_events`` bit of ``TAG_FW_ACTIVE_CONFIG_0`` is set. Firmware released
+   before device events either has no such tag or has the bit reserved as 0.
+#. ``TAG_EVENT_RING_ADDR`` (86) gives the ring's CSM address.
+#. The ring header has magic ``TEVR`` and a ``version`` the host supports, with sane
+   ``entry_size`` and ``num_entries``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 25 50
+
+   * - Firmware
+     - KMD
+     - Result
+   * - Without device events
+     - Without device events
+     - No events.
+   * - With device events
+     - Without device events
+     - Not used. Firmware publishes the ring and sends the doorbell, but nothing reads the
+       ring. Firmware never waits for the host.
+   * - Without device events
+     - With device events
+     - Not used. The ``device_events`` bit is clear, so the KMD does not attach and
+       reports ``FW_ATTACHED`` clear.
+   * - With device events
+     - With device events
+     - Active.
+
+The header ``version`` covers the ring's layout: any change that an existing host could
+misread, to the header or the record, must bump it, and a host that does not know the new
+version leaves the ring alone. New event types and source kinds do not need a new
+version, because the KMD passes ``type`` and ``source`` through without interpreting them.
+
 Event ring
 ----------
 
 Telemetry tag ``TAG_EVENT_RING_ADDR`` (86) holds the CSM address of the ring: a 32-byte
-header followed by ``num_entries`` records. A missing tag, or a value of 0, means the
-firmware does not publish events.
+header followed by ``num_entries`` records. Firmware publishes the ring exactly when the
+``device_events`` bit of ``TAG_FW_ACTIVE_CONFIG_0`` is set, so the host checks that bit
+before using the address. See `Discovery and compatibility`_.
 
 .. list-table:: Header
    :header-rows: 1
@@ -158,6 +206,9 @@ dropped. A chip reset clears CSM, so the ring always starts empty.
 
 Tile events
 -----------
+
+Tile events are forwarded only when NOC translation is active. Without it, the ring is
+still published but only ARC raises events.
 
 A tile raises an event by writing a record into its own L1 and announcing it through the
 PMM mailbox at ``(8,0):0x80400000`` with one 32-bit message:
