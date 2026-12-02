@@ -17,6 +17,11 @@ Major enhancements with this release include:
 - Advertise 2 MSI vectors. Vector 1 is for HDMA completions, which the host driver owns; firmware sends its own MSIs on vector 0 only.
 - Set HDMA channel 0's PF_DEPTH to 7 for the read and write engines. Channel 0's value applies to every channel, so channels 0 and 1 get 8 prefetch entries each and channels 2 to 7 are unusable. Firmware's DMA messages stay on channel 0; channel 1 is left to the host driver.
 
+### DDR
+
+- Add `dram_table.mrisc_port_layout` to the firmware table, also settable through ccfgovr. `HARVEST_UNIFORM` chooses each GDDR's MRISC FW port from the translated slot it lands in, so that on chips with at most one GDDR harvested, MRISC FW is at the same translated coordinates whichever GDDR, if any, is harvested. NOC translation itself is unchanged. The default, `LEGACY`, keeps a fixed port per GDDR.
+- Galaxy CF uses `HARVEST_UNIFORM`. All other boards, including P100A, use `LEGACY`.
+
 ### Telemetry
 
 - Report the HDMA change in telemetry: bit 3 (`hdma_host_channel_1`) of `TAG_FW_CAPABILITIES_0` and `TAG_FW_ACTIVE_CONFIG_0`.
@@ -24,6 +29,7 @@ Major enhancements with this release include:
 - Add the `TAG_EFUSE_HARVESTED_GDDR` (96) telemetry entry, a bitmap of the GDDR instances harvested by efuse.
 - Add the `TAG_EFUSE_HARVESTED_ETH` (97) telemetry entry, a bitmap of the Ethernet instances harvested by efuse.
 - Add the `TAG_EFUSE_HARVESTED_L2CPU` (98) telemetry entry, a bitmap of the L2CPU clusters harvested by efuse.
+- Add `TAG_GDDR_MRISC_TRANSLATED_ROW` (87): the row of the MRISC FW port within each translated GDDR slot, one nibble per slot. With `HARVEST_UNIFORM` it is `0xF0200202` with one GDDR harvested and `0x20200202` with none.
 
 ## Grendel
 
