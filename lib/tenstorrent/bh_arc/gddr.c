@@ -47,7 +47,7 @@ static const struct device *const arc_dma_dev = DEVICE_DT_GET_OR_NULL(DT_NODELAB
 static const struct device *dma_noc = DEVICE_DT_GET(DT_NODELABEL(dma1));
 
 /*
- * noc2axi port used to load MRISC FW for each GDDR instance.
+ * noc2axi port used to load MRISC FW for each GDDR instance in the LEGACY layout.
  * Maps to NoC 0 coordinates:
  *   gddr0: port 0 (0-0),  gddr1: port 1 (0-10),
  *   gddr2: port 1 (0-4),  gddr3: port 1 (0-7),
@@ -57,7 +57,7 @@ static const struct device *dma_noc = DEVICE_DT_GET(DT_NODELABEL(dma1));
 static const uint8_t kMriscFwNoc2AxiPort[] = {0, 1, 1, 1, 0, 0, 0, 0};
 BUILD_ASSERT(ARRAY_SIZE(kMriscFwNoc2AxiPort) == NUM_GDDR);
 
-uint8_t get_gddr_mrisc_noc2axi_port(uint8_t gddr_inst)
+static uint8_t GetLegacyMriscNoc2AxiPort(uint8_t gddr_inst)
 {
 	return kMriscFwNoc2AxiPort[gddr_inst];
 }
@@ -76,6 +76,57 @@ uint8_t get_gddr_mrisc_noc2axi_port(uint8_t gddr_inst)
 LOG_MODULE_REGISTER(gddr, CONFIG_TT_APP_LOG_LEVEL);
 
 static const struct device *const fwtable_dev = DEVICE_DT_GET(DT_NODELABEL(fwtable));
+
+/*
+ * MRISC row within each translated GDDR slot for the HARVEST_UNIFORM layout, indexed
+ * [col][slot] as in GetGddrTranslatedSlot. The last slot at X=18 is the harvested GDDR. In every
+ * harvest case this puts at most one NOC 0 and one NOC 1 endpoint on each physical row and none
+ * on the Ethernet row. tt-metal's harvested DRAM view must describe the same layout.
+ */
+static const uint8_t kUniformMriscRow[2][NUM_GDDR / 2] = {{2, 0, 2, 0}, {0, 2, 0, 0}};
+
+static bool UseUniformMriscPorts(void)
+{
+	FwTable_DramTable_MriscPortLayout layout =
+		tt_bh_fwtable_get_fw_table(fwtable_dev)->dram_table.mrisc_port_layout;
+
+	if (layout != FwTable_DramTable_MriscPortLayout_HARVEST_UNIFORM) {
+		if (layout != FwTable_DramTable_MriscPortLayout_LEGACY) {
+			LOG_WRN_ONCE("Unknown mrisc_port_layout %d, using LEGACY", layout);
+		}
+		return false;
+	}
+
+	if (!bh_chip_info_feature_noc_translation_en()) {
+		LOG_WRN_ONCE("HARVEST_UNIFORM MRISC ports need NOC translation");
+		return false;
+	}
+
+	uint8_t disabled = NUM_GDDR - POPCOUNT(tile_enable.gddr_enabled & BIT_MASK(NUM_GDDR));
+
+	if (disabled != 1) {
+		LOG_WRN_ONCE("HARVEST_UNIFORM MRISC ports need 1 GDDR disabled, not %u", disabled);
+		return false;
+	}
+
+	return true;
+}
+
+uint8_t get_gddr_mrisc_noc2axi_port(uint8_t gddr_inst)
+{
+	if (!UseUniformMriscPorts()) {
+		return GetLegacyMriscNoc2AxiPort(gddr_inst);
+	}
+
+	uint8_t col, slot;
+
+	GetGddrTranslatedSlot(GetBadGddr(), gddr_inst, &col, &slot);
+
+	uint8_t row = kUniformMriscRow[col][slot];
+
+	/* Rows are in port order for GDDR 0-3 and reverse port order for GDDR 4-7. */
+	return (gddr_inst < NUM_GDDR / 2) ? row : NUM_MRISC_NOC2AXI_PORT - 1 - row;
+}
 
 static struct gddr_bist_info gddr_bist;
 static uint8_t gddr_telemetry_version_ok;

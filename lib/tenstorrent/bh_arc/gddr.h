@@ -106,6 +106,10 @@ int get_gddr_temps(struct gddr_temps *temps);
 /**
  * @brief Get the noc2axi port MRISC FW is loaded on for a GDDR instance.
  *
+ * Depends on the fw_table dram_table.mrisc_port_layout and, for HARVEST_UNIFORM, on GDDR
+ * harvesting, so this is only valid once harvesting is calculated. It does not follow
+ * TT_SMC_MSG_DEBUG_NOC_TRANSLATION.
+ *
  * @param [in] gddr_inst GDDR controller instance (0 - @ref NUM_GDDR - 1).
  * @return noc2axi port index (0, 1 or 2).
  */
