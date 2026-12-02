@@ -12,6 +12,7 @@ import subprocess
 from urllib.request import urlretrieve
 
 import ccfgovr_utils as ccfgovr
+import gddr_mrisc_layout as mrisc
 import pytest
 from dal_utils import ARC_TILE, noc_read32, open_chip, wait_arc_boot
 from e2e_smoke import (
@@ -417,6 +418,62 @@ def test_ccfgovr_corrupt_empty_bank_resurrects_override(
     assert (after.bank, after.seq) == (first.bank, first.seq), str(after)
     assert after.has_overrides, str(after)
     assert _read_tdp(asic_id) == tdp_baseline - 5
+
+
+def _check_gddr_mrisc(asic_id, layout):
+    """MRISC telemetry matches layout, and every live GDDR trained and passed BIST"""
+    enabled = _read_telem_raw(asic_id, mrisc.TAG_ENABLED_GDDR)
+    expected = mrisc.telemetry_words(enabled, layout)
+    actual = (
+        _read_telem_raw(asic_id, mrisc.TAG_GDDR_MRISC_NOC2AXI_PORT),
+        _read_telem_raw(asic_id, mrisc.TAG_GDDR_MRISC_TRANSLATED_ROW),
+    )
+    assert actual == expected, (
+        f"GDDR enabled {enabled:#04x}: got ({actual[0]:#010x}, {actual[1]:#010x}), "
+        f"expected ({expected[0]:#010x}, {expected[1]:#010x})"
+    )
+
+    # Training and BIST status come from MRISC, so they also show it is alive
+    status = _read_telem_raw(asic_id, mrisc.TAG_GDDR_STATUS)
+    for gddr in range(mrisc.NUM_GDDR):
+        if enabled & (1 << gddr):
+            assert (status >> (2 * gddr)) & 3 == 1, f"GDDR {gddr} status {status:#010x}"
+            assert (status >> (16 + 2 * gddr)) & 3 == 1, (
+                f"GDDR {gddr} BIST status {status:#010x}"
+            )
+
+
+@pytest.mark.stress
+def test_ccfgovr_mrisc_port_layout(arc_chip_dut, asic_id, board_name):
+    """
+    Soft-harvest each GDDR in turn with dram_table.mrisc_port_layout =
+    HARVEST_UNIFORM, as on Galaxy CF, then return to the board's own layout.
+    The bank is written directly because bh-mod may not know the field
+    """
+    if _read_telem_raw(asic_id, mrisc.TAG_ENABLED_GDDR) != 0xFF:
+        pytest.skip("needs all GDDR enabled")
+
+    for gddr in range(mrisc.NUM_GDDR):
+        overrides = {
+            "dram_table.mrisc_port_layout": mrisc.HARVEST_UNIFORM,
+            "dram_table.soft_harvest_dram_mask": 1 << gddr,
+        }
+        bank = _inject(asic_id, ccfgovr.encode_body(overrides))
+        _reset(asic_id, board_name)
+
+        status = _status(asic_id)
+        assert status.bank == bank and status.has_overrides, str(status)
+        assert _read_telem_raw(asic_id, mrisc.TAG_ENABLED_GDDR) == 0xFF & ~(1 << gddr)
+        _check_gddr_mrisc(asic_id, mrisc.HARVEST_UNIFORM)
+        assert (
+            _read_telem_raw(asic_id, mrisc.TAG_GDDR_MRISC_TRANSLATED_ROW)
+            == mrisc.UNIFORM_TRANSLATED_ROW
+        )
+
+    status = _write(asic_id, board_name, "res", "--all")
+    assert not status.has_overrides, str(status)
+    assert _read_telem_raw(asic_id, mrisc.TAG_ENABLED_GDDR) == 0xFF
+    _check_gddr_mrisc(asic_id, mrisc.LEGACY)
 
 
 def _check_kt_stop_freq_ignored(asic_id, value):
