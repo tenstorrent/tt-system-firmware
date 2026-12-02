@@ -43,6 +43,7 @@ fan_table {
 dram_table {
   dram_mask: 0
   dram_mask_en: false
+  mrisc_port_layout: HARVEST_UNIFORM
 }
 
 chip_harvesting_table {
