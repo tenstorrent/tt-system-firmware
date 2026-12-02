@@ -473,6 +473,14 @@ void tt_bh_fwtable_apply_ccfgovr(const struct device *dev)
 			data->fw_table.has_dram_table = true;
 		}
 
+		if (ovr.has_dram_table && ovr.dram_table.has_mrisc_port_layout) {
+			LOG_INF("CCFGOVR override: dram_table.mrisc_port_layout = %u",
+				ovr.dram_table.mrisc_port_layout);
+			data->fw_table.dram_table.mrisc_port_layout =
+				(FwTable_DramTable_MriscPortLayout)ovr.dram_table.mrisc_port_layout;
+			data->fw_table.has_dram_table = true;
+		}
+
 		if (ovr.has_feature_enable && ovr.feature_enable.has_gddr_therm_trip_en) {
 			LOG_INF("CCFGOVR override: feature_enable.gddr_therm_trip_en = %u",
 				ovr.feature_enable.gddr_therm_trip_en);

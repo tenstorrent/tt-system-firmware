@@ -696,6 +696,32 @@ ZTEST(bh_fwtable_ccfgovr, test_soft_harvest_dram_mask_override_applies)
 }
 
 /**
+ * @brief Test that the MRISC port layout can be overridden
+ */
+ZTEST(bh_fwtable_ccfgovr, test_mrisc_port_layout_override_applies)
+{
+	FwTableOverride ovr = FwTableOverride_init_zero;
+	uint8_t body[16];
+
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->dram_table.mrisc_port_layout,
+		      FwTable_DramTable_MriscPortLayout_LEGACY);
+
+	ovr.has_dram_table = true;
+	ovr.dram_table.has_mrisc_port_layout = true;
+	ovr.dram_table.mrisc_port_layout = FwTable_DramTable_MriscPortLayout_HARVEST_UNIFORM;
+
+	size_t body_len = encode_override(&ovr, body, sizeof(body));
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+
+	write_bank(BANK_A_ADDR, &hdr, body, body_len);
+
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+	zassert_true(tt_bh_fwtable_get_fw_table(fwtable_dev)->has_dram_table);
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->dram_table.mrisc_port_layout,
+		      FwTable_DramTable_MriscPortLayout_HARVEST_UNIFORM);
+}
+
+/**
  * @brief Test that cable fault detection can be bypassed
  */
 ZTEST(bh_fwtable_ccfgovr, test_bypass_cable_fault_override_applies)

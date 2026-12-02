@@ -64,6 +64,7 @@ FIELDS = {
     "feature_enable.gddr_therm_trip_en": (3, 11),
     "feature_enable.bypass_cable_fault_detection": (3, 12),
     "dram_table.soft_harvest_dram_mask": (5, 3),
+    "dram_table.mrisc_port_layout": (5, 4),
     "pci0_property_table.max_pcie_speed": (7, 1),
     "pci1_property_table.max_pcie_speed": (8, 1),
     "eth_property_table.eth_speed_override": (9, 3),
