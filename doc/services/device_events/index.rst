@@ -68,11 +68,10 @@ firmware does not publish events.
      - Sequence number of this record
    * - ``type``
      - ``uint16_t``
-     - Event type. 0x0000 to 0x7FFF are firmware types; 0x8000 and up belong to the KMD.
+     - What happened. See `Event types`_.
    * - ``source``
      - ``uint16_t``
-     - For an event raised by a tile, its translated NOC coordinates packed as in
-       ``NOC_NODE_ID``: ``x | y << 6``. Otherwise type-specific.
+     - Who raised it. See `Event sources`_.
    * - ``cause``
      - ``uint32_t``
      - Type-specific subcode
@@ -83,10 +82,63 @@ firmware does not publish events.
      - ``uint64_t``
      - ARC reference clock since boot: 50 MHz, so one tick is 20 ns
 
-Firmware types: ``0x0000`` is TEST. ``0x0001`` (EVENTS_SUPPRESSED, with data[0] the
+Event types
+^^^^^^^^^^^
+
+The type range says who assigns the number, so that producers cannot collide. The KMD
+passes firmware types through without interpreting them, and ARC forwards the types that
+tiles raise unchanged, so a new tile event type never needs a firmware release.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Range
+     - Assigned by
+   * - ``0x0000``-``0x0FFF``
+     - ARC firmware, for its own events. Defined in ``device_events.h``.
+   * - ``0x1000``-``0x1FFF``
+     - tt-metal, for events raised by its firmware or kernels on any core (Tensix, ERISC,
+       DRISC). Defined by tt-metal.
+   * - ``0x2000``-``0x7FFF``
+     - Spare, reserved for future producers. Do not assign.
+   * - ``0x8000``-``0xFFFF``
+     - The KMD
+
+ARC types: ``0x0000`` is TEST. ``0x0001`` (EVENTS_SUPPRESSED, with data[0] the
 suppressed type and data[1] the count) is reserved for future rate limiting.
-Firmware types are defined in ``device_events.h``, which is their only registry: the KMD
-passes them through without interpreting them, and host software keeps its own copy.
+
+Event sources
+^^^^^^^^^^^^^
+
+The source says who raised the event, separately from the type. Bits 15:12 are the kind
+of sender and bits 11:0 identify the sender within that kind. Kind 0 means no particular
+source, so a record whose producer did not fill in the source cannot be read as a tile at
+(0, 0). An event that ARC raises about a GDDR controller has an ARC type and a GDDR
+source.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 20 65
+
+   * - Kind
+     - Sender
+     - Bits 11:0
+   * - 0
+     - None
+     - 0
+   * - 1
+     - Tile (Tensix, ERISC, DRISC)
+     - Translated NOC coordinates, packed as in ``NOC_NODE_ID``: ``x | y << 6``
+   * - 2
+     - ARC, for events about ARC or the chip as a whole
+     - 0
+   * - 3
+     - GDDR controller
+     - GDDR instance, 0-7
+   * - 4-15
+     - Reserved
+     -
 
 This is a producer/consumer ring. ``wptr`` and ``rptr`` are free-running, and record
 ``s`` is stored in entry ``s % num_entries``. Records ``[rptr, wptr)`` are unread.
