@@ -111,6 +111,15 @@ int get_gddr_temps(struct gddr_temps *temps);
  */
 uint8_t get_gddr_mrisc_noc2axi_port(uint8_t gddr_inst);
 
+/**
+ * @brief Get the row of the MRISC FW noc2axi port within each translated GDDR slot.
+ *
+ * Reflects the NOC translation currently programmed.
+ *
+ * @return Value for @ref TAG_GDDR_MRISC_TRANSLATED_ROW.
+ */
+uint32_t get_gddr_mrisc_translated_rows(void);
+
 /** @brief BIST status bitmasks (one bit per GDDR instance). */
 struct gddr_bist_info {
 	uint8_t complete;

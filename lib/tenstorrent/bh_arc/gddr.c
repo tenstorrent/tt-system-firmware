@@ -128,6 +128,51 @@ static void GetGddrMriscNocCoords(uint8_t gddr_inst, uint8_t noc_id, uint8_t *x,
 	GetGddrNocCoords(gddr_inst, get_gddr_mrisc_noc2axi_port(gddr_inst), noc_id, x, y);
 }
 
+/* Whether these NOC 0 coordinates are the MRISC port of an enabled GDDR. Like
+ * TAG_GDDR_MRISC_NOC2AXI_PORT, this includes GDDR excluded by dram_mask.
+ */
+static bool IsGddrMriscNocCoords(uint8_t x, uint8_t y)
+{
+	for (uint8_t gddr_inst = 0; gddr_inst < NUM_GDDR; gddr_inst++) {
+		uint8_t mrisc_x, mrisc_y;
+
+		GetGddrMriscNocCoords(gddr_inst, 0, &mrisc_x, &mrisc_y);
+		if (IS_BIT_SET(tile_enable.gddr_enabled, gddr_inst) && x == mrisc_x &&
+		    y == mrisc_y) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+uint32_t get_gddr_mrisc_translated_rows(void)
+{
+	uint32_t packed = UINT32_MAX;
+
+	if (!IsNocTranslationEnabled()) {
+		return packed;
+	}
+
+	for (uint8_t slot = 0; slot < NUM_GDDR; slot++) {
+		uint8_t logical_x = GDDR_LOGICAL_X + slot / (NUM_GDDR / 2);
+		uint8_t logical_y =
+			GDDR_LOGICAL_Y + NUM_MRISC_NOC2AXI_PORT * (slot % (NUM_GDDR / 2));
+
+		for (uint8_t row = 0; row < NUM_MRISC_NOC2AXI_PORT; row++) {
+			uint8_t x, y;
+
+			NocLogicalToPhysical(logical_x, logical_y + row, &x, &y);
+			if (IsGddrMriscNocCoords(x, y)) {
+				packed &= ~(0xFU << (slot * 4));
+				packed |= (uint32_t)row << (slot * 4);
+			}
+		}
+	}
+
+	return packed;
+}
+
 static volatile void *SetupMriscL1Tlb(uint8_t gddr_inst)
 {
 	uint8_t x, y;
