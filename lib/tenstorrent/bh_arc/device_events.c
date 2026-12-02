@@ -105,13 +105,13 @@ int event_ring_append(uint16_t type, uint16_t source, uint32_t cause, const uint
 }
 
 /**
- * @brief Handler for @ref TT_SMC_MSG_TEST_EVENT_RECORD messages
+ * @brief Handler for test submessage @ref TT_SUB_MSG_TEST_EVENT_RECORD
  *
- * @see test_event_record_rqst
+ * @see test_event_record_submsg
  */
-static uint8_t test_event_record_handler(const union request *request, struct response *response)
+static uint8_t test_event_record_handler(const struct test_event_record_submsg *rqst,
+					 struct response *response)
 {
-	const struct test_event_record_rqst *rqst = &request->test_event_record;
 	uint32_t data[3] = {rqst->data[0], rqst->data[1], 0};
 	uint32_t wptr = ring.wptr;
 
@@ -289,4 +289,21 @@ static int device_events_init(void)
 /* Publish alongside the rest of telemetry. */
 SYS_INIT(device_events_init, POST_KERNEL, init_telemetry_PRIO);
 
-REGISTER_MESSAGE(TT_SMC_MSG_TEST_EVENT_RECORD, test_event_record_handler);
+/** @brief Dispatcher for test submessages
+ * @param[in] request The test request with submsg_ID
+ * @param[out] response The response to the host
+ * @return The submessage's status, or ENOTSUP for an unknown submessage
+ */
+static uint8_t test_cmd_handler(const union request *request, struct response *response)
+{
+	switch (request->test_cmd.submsg_ID) {
+	case TT_SUB_MSG_TEST_EVENT_RECORD:
+		return test_event_record_handler(&request->test_cmd.submsg_data.event_record,
+						 response);
+
+	default:
+		return ENOTSUP;
+	}
+}
+
+REGISTER_MESSAGE(TT_SMC_MSG_TEST_CMD, test_cmd_handler);
