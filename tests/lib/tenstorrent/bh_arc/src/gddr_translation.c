@@ -84,6 +84,37 @@ ZTEST(gddr_translation, test_bank_layout)
 	}
 }
 
+/* For each choice of GDDR harvesting case (kBadGddrCases[]), verify
+ * that translation has put it in the place GetGddrTranslatedSlot says
+ * it should go.
+ */
+ZTEST(gddr_translation, test_translated_slot)
+{
+	ARRAY_FOR_EACH_PTR(kBadGddrCases, bad_gddr) {
+		InitNocTranslation(0, 0, *bad_gddr, 0);
+
+		for (uint8_t inst = 0; inst < NUM_GDDR; inst++) {
+			uint8_t col, slot;
+
+			GetGddrTranslatedSlot(*bad_gddr, inst, &col, &slot);
+
+			bool east = (inst >= GDDR_PER_COLUMN);
+			uint8_t bank_x = GDDR_LOGICAL_X + col;
+			uint8_t bank_y = GDDR_LOGICAL_Y + NUM_MRISC_NOC2AXI_PORT * slot;
+
+			for (uint8_t port = 0; port < NUM_MRISC_NOC2AXI_PORT; port++) {
+				uint8_t row = east ? NUM_MRISC_NOC2AXI_PORT - 1 - port : port;
+				uint8_t x, y, gddr_x, gddr_y;
+
+				NocLogicalToPhysical(bank_x, bank_y + row, &x, &y);
+				GetGddrNocCoords(inst, port, 0, &gddr_x, &gddr_y);
+				zassert_true(x == gddr_x && y == gddr_y, "bad %u gddr%u port %u",
+					     *bad_gddr, inst, port);
+			}
+		}
+	}
+}
+
 static void after(void *fixture)
 {
 	ARG_UNUSED(fixture);

@@ -369,6 +369,32 @@ static const uint8_t kL2CpuNoc0Y[] = {3, 9, 5, 7};
  * See GetGddrNocCoords.
  */
 static const uint8_t kGddrY[][3] = {{0, 1, 11}, {2, 10, 3}, {9, 4, 8}, {5, 7, 6}};
+/* X coordinates of the west (GDDR 0-3) and east (GDDR 4-7) columns. */
+static const uint8_t kGddrX[] = {0, 9};
+
+#define GDDR_PER_COLUMN (NUM_GDDR / 2)
+
+void GetGddrTranslatedSlot(uint8_t bad_gddr, uint8_t gddr_inst, uint8_t *col, uint8_t *slot)
+{
+	/* X=17 is the west column unless the bad GDDR is there. */
+	bool west_at_17 = (bad_gddr >= GDDR_PER_COLUMN); /* includes NO_BAD_GDDR */
+	bool west = (gddr_inst < GDDR_PER_COLUMN);
+	uint8_t pair = gddr_inst % GDDR_PER_COLUMN;
+
+	*col = (west == west_at_17) ? 0 : 1;
+	*slot = pair;
+
+	if (bad_gddr != NO_BAD_GDDR) {
+		/* The bad GDDR's pair moves to the end (highest Y), the rest move up. */
+		uint8_t bad_pair = bad_gddr % GDDR_PER_COLUMN;
+
+		if (pair == bad_pair) {
+			*slot = GDDR_PER_COLUMN - 1;
+		} else if (pair > bad_pair) {
+			*slot = pair - 1;
+		}
+	}
+}
 
 static void CopyBytesSkipIndices(uint8_t *out, const uint8_t *in, size_t count, uint32_t skip_mask)
 {
@@ -513,31 +539,16 @@ static struct NocTranslation ComputeNocTranslation(unsigned int pcie_instance,
 	ApplyLogicalCoords(&noc0, 1, 2, 7, 11, 1, 2, 16, 11);
 	ApplyLogicalCoords(&noc0, 10, 2, 16, 11, 1, 2, 16, 11);
 
-	/* GDDR */
-	if (bad_gddr >= 4) { /* includes all GDDR good */
-		/* Put columns in west/east order. If there's a bad GDDR, it's in east. */
-		noc0.translate_table_x[GDDR_LOGICAL_X] = 0;     /* West */
-		noc0.translate_table_x[GDDR_LOGICAL_X + 1] = 9; /* East */
-	} else {
-		/* Bad GDDR is in west. */
-		noc0.translate_table_x[GDDR_LOGICAL_X] = 9;     /* East */
-		noc0.translate_table_x[GDDR_LOGICAL_X + 1] = 0; /* West */
-	}
+	/* GDDR, see GetGddrTranslatedSlot. GDDR[i] and GDDR[i+4] share rows, so they land in the
+	 * same slot of their columns.
+	 */
+	for (uint8_t gddr = 0; gddr < NUM_GDDR; gddr++) {
+		uint8_t col, slot;
 
-	uint8_t gddr_y_order[] = {0, 1, 2, 3};
-
-	if (bad_gddr != NO_BAD_GDDR) {
-		/* Move bad_gddr to the end (highest Y). */
-		uint8_t bad_gddr_row = bad_gddr % 4;
-
-		memmove(gddr_y_order + bad_gddr_row, gddr_y_order + bad_gddr_row + 1,
-			ARRAY_SIZE(gddr_y_order) - bad_gddr_row - 1);
-		gddr_y_order[3] = bad_gddr % 4;
-	}
-
-	for (unsigned int gddr = 0; gddr < ARRAY_SIZE(gddr_y_order); gddr++) {
-		memcpy(&noc0.translate_table_y[GDDR_LOGICAL_Y + gddr * 3],
-		       kGddrY[gddr_y_order[gddr]], 3);
+		GetGddrTranslatedSlot(bad_gddr, gddr, &col, &slot);
+		noc0.translate_table_x[GDDR_LOGICAL_X + col] = kGddrX[gddr / GDDR_PER_COLUMN];
+		memcpy(&noc0.translate_table_y[GDDR_LOGICAL_Y + slot * NUM_MRISC_NOC2AXI_PORT],
+		       kGddrY[gddr % GDDR_PER_COLUMN], NUM_MRISC_NOC2AXI_PORT);
 	}
 
 	ApplyLogicalCoords(&noc0, 0, 0, 0, 11, GDDR_LOGICAL_X, GDDR_LOGICAL_Y, GDDR_LOGICAL_X + 1,
