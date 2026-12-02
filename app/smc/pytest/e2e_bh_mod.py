@@ -13,7 +13,6 @@ from urllib.request import urlretrieve
 
 import ccfgovr_utils as ccfgovr
 import pytest
-import ttdal.telem
 from dal_utils import ARC_TILE, noc_read32, open_chip, wait_arc_boot
 from e2e_smoke import (
     _expected_chip_count,
@@ -33,7 +32,8 @@ TELEMETRY_DATA_REG_ADDR = 0x80030430
 MCUBOOT_HEADER_ADDR = 0x29E000
 SPI_SECTOR_SIZE = 0x1000
 
-# This tag does not exist in tt-dal yet, so we need to define it here
+# Telemetry tag numbers, see lib/tenstorrent/fw_common/telemetry.h
+TAG_TDP_LIMIT_MAX = 64
 TAG_KERNEL_THROTTLER = 75
 
 TDP_PATH = "chip_limits.tdp_limit"
@@ -54,7 +54,7 @@ def _read_arc32(asic_id, addr):
 
 
 def _read_telem(asic_id, tag):
-    """Read one named telemetry tag from a fresh snapshot"""
+    """Read one telemetry tag from a fresh snapshot"""
     with open_chip(asic_id) as (sess, _):
         return sess.telemetry()[tag]
 
@@ -67,7 +67,7 @@ def _read_telem_raw(asic_id, idx):
 
 
 def _read_tdp(asic_id):
-    return _read_telem(asic_id, ttdal.telem.Tag.TdpLimitMax)
+    return _read_telem(asic_id, TAG_TDP_LIMIT_MAX)
 
 
 def _eth_speed(board_name):

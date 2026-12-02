@@ -18,8 +18,10 @@ from contextlib import contextmanager
 
 import ttdal
 import ttdal.smc
-import ttdal.telem
 import ttdal.tlb
+
+# Telemetry tag numbers, see lib/tenstorrent/fw_common/telemetry.h
+TAG_NOC_TRANSLATION = 40
 
 TLB_SIZE = 1 << 21
 ARC_TILE = (8, 0)
@@ -89,7 +91,7 @@ def noc_broadcast32(sess, tlb, addr, data, noc=0):
     """
     Write data at addr on every tile of the grid
     """
-    if sess.telemetry()[ttdal.telem.Tag.NocTranslation]:
+    if sess.telemetry().get(TAG_NOC_TRANSLATION, 0):
         # With translation enabled the rectangle is given in logical
         # coordinates, flipped for NOC1
         start, end = ((2, 3), (1, 2)) if noc == 0 else ((1, 2), (2, 3))
