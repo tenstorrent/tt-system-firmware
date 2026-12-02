@@ -183,6 +183,8 @@ static struct telemetry_table telemetry_table = {
 		[78] = {TAG_BOARD_ID_EXT_HIGH, TELEM_OFFSET(TAG_BOARD_ID_EXT_HIGH)},
 		[79] = {TAG_BOARD_ID_EXT_MIDDLE, TELEM_OFFSET(TAG_BOARD_ID_EXT_MIDDLE)},
 		[80] = {TAG_BOARD_ID_EXT_LOW, TELEM_OFFSET(TAG_BOARD_ID_EXT_LOW)},
+		[81] = {TAG_GDDR_MRISC_TRANSLATED_ROW,
+			TELEM_OFFSET(TAG_GDDR_MRISC_TRANSLATED_ROW)},
 	},
 };
 /* clang-format on */
@@ -398,6 +400,7 @@ void telemetry_platform_write_static(uint32_t app_version)
 	telemetry[TAG_ASIC_LOCATION] = tt_bh_fwtable_get_asic_location(fwtable_dev);
 
 	telemetry[TAG_GDDR_MRISC_NOC2AXI_PORT] = get_gddr_mrisc_endpoints();
+	telemetry[TAG_GDDR_MRISC_TRANSLATED_ROW] = get_gddr_mrisc_translated_rows();
 
 	fw_capabilities.bits.kernel_nops_at_aiclk_fmin = 1U;
 	fw_capabilities.bits.gddr_therm_trip = 1U;
