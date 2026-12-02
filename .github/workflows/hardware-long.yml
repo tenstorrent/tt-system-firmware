@@ -106,8 +106,8 @@ jobs:
       - name: Build bh-mod
         uses: ./tt-system-firmware/.github/workflows/prepare-bh-mod
         with:
-          luwen-repo: ${{ vars.LUWEN_REPO || 'https://github.com/tenstorrent/luwen.git' }}
-          luwen-ref: ${{ vars.LUWEN_REF || 'main' }}
+          luwen-repo: ${{ vars.LUWEN_REPO || 'https://github.com/alexapostolu/luwen.git' }}
+          luwen-ref: ${{ vars.LUWEN_REF || 'bh-mod-vdd-min' }}
 
       - name: run-e2e-stress-test
         run: |
