@@ -22,7 +22,8 @@ Event ring
 
 Telemetry tag ``TAG_EVENT_RING_ADDR`` (86) holds the CSM address of the ring: a 32-byte
 header followed by ``num_entries`` records. A missing tag, or a value of 0, means the
-firmware does not publish events.
+firmware does not publish events. Firmware publishes no ring when device events are
+disabled in the firmware table (``feature_enable.device_events_en``).
 
 .. list-table:: Header
    :header-rows: 1
@@ -158,6 +159,9 @@ dropped. A chip reset clears CSM, so the ring always starts empty.
 
 Tile events
 -----------
+
+Tile events are forwarded only when NOC translation is active. Without it, the ring is
+still published but only ARC raises events.
 
 A tile raises an event by writing a record into its own L1 and announcing it through the
 PMM mailbox at ``(8,0):0x80400000`` with one 32-bit message:
