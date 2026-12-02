@@ -439,6 +439,9 @@ typedef union {
  * for a GDDR instance. Nibble i corresponds to GDDR instance i, with instance 0
  * in the least significant nibble. A nibble value of 0xF indicates the instance is
  * disabled/harvested.
+ *
+ * Software using a GDDR over NOC 0 must use the port MRISC FW is loaded on. See
+ * @ref TAG_GDDR_MRISC_TRANSLATED_ROW for the same information in translated coordinates.
  */
 #define TAG_GDDR_MRISC_NOC2AXI_PORT 72
 
@@ -557,6 +560,20 @@ typedef union {
  * See @ref ttfw_device_events.
  */
 #define TAG_EVENT_RING_ADDR 86
+
+/**
+ * @brief Row of the MRISC FW noc2axi port within each translated GDDR slot.
+ *
+ * NOC translation places GDDR in 8 slots of 3 rows: slot i is at X = 17 + i / 4,
+ * Y = 12 + 3 * (i % 4) to 14 + 3 * (i % 4). Nibble i is the row (0, 1 or 2) of slot i that
+ * MRISC FW is loaded on, so that port is at Y = 12 + 3 * (i % 4) + nibble. Slot 0 is in the
+ * least significant nibble. A nibble value of 0xF indicates no enabled GDDR in that slot.
+ *
+ * This is @ref TAG_GDDR_MRISC_NOC2AXI_PORT in translated coordinates, found by looking the
+ * ports up in the NOC translation currently programmed. All nibbles are 0xF while
+ * @ref TAG_NOC_TRANSLATION is 0.
+ */
+#define TAG_GDDR_MRISC_TRANSLATED_ROW 87
 
 /**
  * @brief VCOREM rail power in milliwatts.
@@ -682,6 +699,8 @@ int StartTelemetryTimer(void);
 uint8_t TelemetrySetUpdateInterval(uint32_t interval_ms);
 void UpdateDmFwVersion(uint32_t bl_version, uint32_t app_version);
 void UpdateTelemetryNocTranslation(bool translation_enabled);
+/** @brief Record @ref TAG_GDDR_MRISC_TRANSLATED_ROW. */
+void UpdateTelemetryGddrMriscTranslatedRow(uint32_t rows);
 void UpdateTelemetryBoardPowerLimit(uint32_t power_limit);
 void UpdateTelemetryVcorePowerLimit(uint32_t vcore_power_limit);
 void UpdateTelemetryThermTripCount(uint16_t therm_trip_count);

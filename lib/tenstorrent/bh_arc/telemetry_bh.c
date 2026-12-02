@@ -187,6 +187,8 @@ static struct telemetry_table telemetry_table = {
 		[79] = {TAG_BOARD_ID_EXT_MIDDLE, TELEM_OFFSET(TAG_BOARD_ID_EXT_MIDDLE)},
 		[80] = {TAG_BOARD_ID_EXT_LOW, TELEM_OFFSET(TAG_BOARD_ID_EXT_LOW)},
 		[81] = {TAG_EVENT_RING_ADDR, TELEM_OFFSET(TAG_EVENT_RING_ADDR)},
+		[82] = {TAG_GDDR_MRISC_TRANSLATED_ROW,
+			TELEM_OFFSET(TAG_GDDR_MRISC_TRANSLATED_ROW)},
 		[83] = {TAG_VCOREM_POWER, TELEM_OFFSET(TAG_VCOREM_POWER)},
 		[84] = {TAG_SERDES_VDDL_POWER, TELEM_OFFSET(TAG_SERDES_VDDL_POWER)},
 		[85] = {TAG_SERDES_VDD_POWER, TELEM_OFFSET(TAG_SERDES_VDD_POWER)},
@@ -497,6 +499,7 @@ void telemetry_platform_write_static(uint32_t app_version)
 	telemetry[TAG_SUBSTRATE_VERSION] = GetTelemetrySubstrateVersion();
 
 	telemetry[TAG_GDDR_MRISC_NOC2AXI_PORT] = get_gddr_mrisc_endpoints();
+	telemetry[TAG_GDDR_MRISC_TRANSLATED_ROW] = get_gddr_mrisc_translated_rows();
 
 	fw_capabilities.bits.kernel_nops_at_aiclk_fmin = 1U;
 	fw_capabilities.bits.gddr_therm_trip = 1U;
