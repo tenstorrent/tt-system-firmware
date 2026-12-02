@@ -17,6 +17,13 @@
 #define GDDR_LOGICAL_X 17
 #define GDDR_LOGICAL_Y 12
 
+/* Where NOC translation puts a GDDR instance when bad_gddr (or NO_BAD_GDDR) is the bad one:
+ * X = GDDR_LOGICAL_X + col, Y = GDDR_LOGICAL_Y + 3 * slot to GDDR_LOGICAL_Y + 3 * slot + 2. Rows
+ * within a slot are in port order for GDDR 0-3 and reverse port order for GDDR 4-7. No hardware
+ * access, so it can be used before translation is programmed.
+ */
+void GetGddrTranslatedSlot(uint8_t bad_gddr, uint8_t gddr_inst, uint8_t *col, uint8_t *slot);
+
 /* Disabled GDDR instance per harvesting, or NO_BAD_GDDR. NOC translation is built around
  * this info. (We're limited to only one bad GDDR.)
  */
