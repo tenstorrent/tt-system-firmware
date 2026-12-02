@@ -6,6 +6,7 @@
 #ifndef DEVICE_EVENTS_H
 #define DEVICE_EVENTS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /**
@@ -140,6 +141,7 @@ struct event_ring {
  *
  * @retval 0 on success, including a dropped record.
  * @retval -EINVAL if @p type is not a firmware type.
+ * @retval -ENODEV if device events are disabled; see @ref DeviceEventsEnabled.
  */
 int event_ring_append(uint16_t type, uint16_t source, uint32_t cause, const uint32_t data[3]);
 
@@ -151,12 +153,23 @@ int event_ring_append(uint16_t type, uint16_t source, uint32_t cause, const uint
  *
  * @retval 0 on success.
  * @retval -EINVAL if @p type is not a firmware type.
+ * @retval -ENODEV if device events are disabled; see @ref DeviceEventsEnabled.
  */
 int event_ring_append_no_doorbell(uint16_t type, uint16_t source, uint32_t cause,
 				  const uint32_t data[3]);
 
 /** @brief Send the doorbell MSI. Safe to call from any context, including ISRs. */
 void event_doorbell(void);
+
+/**
+ * @brief Whether device events are enabled by the firmware table
+ * (feature_enable.device_events_en).
+ *
+ * Firmware publishes the event ring exactly when this is true, and reports it as the
+ * device_events bit of TAG_FW_ACTIVE_CONFIG_0. Tile events are forwarded only while NOC
+ * translation is active as well.
+ */
+bool DeviceEventsEnabled(void);
 
 /** @} */
 

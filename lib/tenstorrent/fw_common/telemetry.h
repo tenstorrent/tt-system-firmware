@@ -91,8 +91,17 @@ typedef struct {
 	 */
 	uint32_t hdma_host_channel_1: 1;
 
+	/** @brief Device event reporting.
+	 *
+	 * When enabled, firmware publishes the device event ring in
+	 * @ref TAG_EVENT_RING_ADDR and, while NOC translation is active, forwards tile
+	 * events to it. This bit is set by the firmware table
+	 * (feature_enable.device_events_en) at boot.
+	 */
+	uint32_t device_events: 1;
+
 	/** @brief Reserved for future use. */
-	uint32_t reserved: 28;
+	uint32_t reserved: 27;
 } telemetry_feature_flags_bits_0_t;
 
 /** @brief Packed 32-bit representation of @ref telemetry_feature_flags_bits_0_t. */
@@ -481,6 +490,7 @@ typedef union {
  * - bit 1 (`gddr_therm_trip`): firmware supports the GDDR thermal-trip action.
  * - bit 2 (`extended_board_id`): the board uses an extended board ID.
  * - bit 3 (`hdma_host_channel_1`): firmware leaves HDMA channel 1 to the host driver.
+ * - bit 4 (`device_events`): firmware supports device event reporting.
  */
 #define TAG_FW_CAPABILITIES_0 78
 
@@ -495,6 +505,8 @@ typedef union {
  *   a board property and is not runtime-enabled.
  * - bit 3 (`hdma_host_channel_1`): HDMA channel 1 is left to the host driver; always
  *   enabled when supported.
+ * - bit 4 (`device_events`): device event reporting is enabled, i.e. the event
+ *   ring is published. Set from the firmware table at boot, not runtime-enabled.
  *
  * Runtime control:
  * - The host can enable or disable bit 0 with @ref TT_SMC_MSG_CHARACTERISATION
