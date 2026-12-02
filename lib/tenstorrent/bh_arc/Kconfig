@@ -88,6 +88,40 @@ config TT_SMC_RECOVERY
 	help
 	  Enable to build smc recovery image.
 
+config TT_GALAXY_POWER_CONTROLLER
+	bool "Galaxy BMC input power controller"
+	depends on !TT_SMC_RECOVERY
+	depends on (ARC && (BOARD_REVISION_GALAXY || BOARD_REVISION_GALAXY_REVC || \
+		    BOARD_REVISION_GALAXY_CF)) || (ZTEST && TT_BH_ARC_EMUL)
+	default y if BOARD_REVISION_GALAXY_REVC
+	help
+	  Limit AICLK from paired input power and limit values sent by the BMC
+	  in watts per ASIC. The first complete sample activates the controller.
+
+if TT_GALAXY_POWER_CONTROLLER
+
+config TT_GALAXY_POWER_KP
+	int "Proportional gain in kHz per watt per ASIC"
+	default 3200
+	range 0 320000
+
+config TT_GALAXY_POWER_KI
+	int "Integral gain in kHz per watt-second per ASIC"
+	default 1600
+	range 0 320000
+
+config TT_GALAXY_POWER_LEAK_MS
+	int "Integrator leak time constant in milliseconds"
+	default 10000
+	range 1 60000
+
+config TT_GALAXY_POWER_TIMEOUT_MS
+	int "BMC input power timeout in milliseconds"
+	default 5000
+	range 1 60000
+
+endif # TT_GALAXY_POWER_CONTROLLER
+
 config TT_BH_ARC_WDT_FEED_INTERVAL
 	int "Feed interval for watchdog (ms)"
 	default 250
