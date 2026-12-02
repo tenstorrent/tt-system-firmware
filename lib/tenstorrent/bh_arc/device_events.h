@@ -97,7 +97,7 @@
 #define EVENT_SOURCE_GDDR(inst) EVENT_SOURCE(EVENT_SOURCE_KIND_GDDR, (inst))
 /** @} */
 
-/** @brief Most records one @ref TT_SMC_MSG_TEST_EVENT_RECORD may append */
+/** @brief Most records one @ref TT_SUB_MSG_TEST_EVENT_RECORD test message may append */
 #define EVENT_RING_TEST_MAX_REPEAT 1024
 
 /** @brief One record in the event ring */

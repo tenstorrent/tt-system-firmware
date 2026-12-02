@@ -189,14 +189,22 @@ dropped and not acknowledged. Tensix, Ethernet and GDDR tiles can all announce t
 Test message
 ------------
 
-This message exists so that the host path can be tested without a real error source.
-It accepts only the test type and returns ``EINVAL`` (22) for anything else, without
-changing state.
+The host path can be tested without a real error source through the event record test
+submessage. It accepts only the test type and returns ``EINVAL`` (22) for anything else,
+without changing state.
 
-``TT_SMC_MSG_TEST_EVENT_RECORD`` (``0x91``), ``struct test_event_record_rqst``:
+Test submessages share one message, ``TT_SMC_MSG_TEST_CMD`` (``0x91``, ``struct
+test_cmd_rqst``), laid out like the characterization message: byte 0 is the command
+code, byte 1 the submessage ID (``enum test_submsg_ids``), bytes 2-3 padding, and words 1
+onward the submessage payload. Response word 1 onward depends on the submessage. A
+submessage ID this firmware does not implement returns ``ENOTSUP``, so the host can tell
+a missing test from one it called incorrectly.
 
-* The request carries ``type`` (bytes 2-3), ``source`` (bytes 4-5), ``repeat``
-  (bytes 6-7), ``cause`` (word 2) and ``data[3]`` (words 3 to 5).
+Event record, submessage ``TT_SUB_MSG_TEST_EVENT_RECORD`` (``0x1``), ``struct
+test_event_record_submsg``:
+
+* The request carries ``type`` (word 1, bits 15:0), ``source`` (word 1, bits 31:16),
+  ``repeat`` (word 2), ``cause`` (word 3) and ``data[3]`` (words 4 to 6).
 * ``repeat`` must be 0 to 1024. That many records are appended, followed by one doorbell.
   With 0, only the doorbell is sent, so the host can test an MSI that brings nothing new.
 * Record ``i`` (0 to ``repeat - 1``) has ``data[2]`` set to the requested ``data[2] + i``,
