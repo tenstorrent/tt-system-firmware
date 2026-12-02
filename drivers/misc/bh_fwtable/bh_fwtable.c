@@ -437,6 +437,12 @@ void tt_bh_fwtable_apply_ccfgovr(const struct device *dev)
 		 * in fw_table_override.proto; keep this list in sync with the
 		 * `optional` declarations there.
 		 */
+		if (ovr.has_chip_limits && ovr.chip_limits.has_vdd_min) {
+			LOG_INF("CCFGOVR override: chip_limits.vdd_min = %u",
+				ovr.chip_limits.vdd_min);
+			data->fw_table.chip_limits.vdd_min = ovr.chip_limits.vdd_min;
+		}
+
 		if (ovr.has_chip_limits && ovr.chip_limits.has_tdp_limit) {
 			LOG_INF("CCFGOVR override: chip_limits.tdp_limit = %u",
 				ovr.chip_limits.tdp_limit);

@@ -102,6 +102,17 @@ static size_t encode_tdp_limit_override(uint8_t *out, size_t out_size, uint32_t 
 	return encode_override(&ovr, out, out_size);
 }
 
+static size_t encode_vdd_min_override(uint8_t *out, size_t out_size, uint32_t value)
+{
+	FwTableOverride ovr = FwTableOverride_init_zero;
+
+	ovr.has_chip_limits = true;
+	ovr.chip_limits.has_vdd_min = true;
+	ovr.chip_limits.vdd_min = value;
+
+	return encode_override(&ovr, out, out_size);
+}
+
 static size_t encode_max_tdp_limit_override(uint8_t *out, size_t out_size, uint32_t value)
 {
 	FwTableOverride ovr = FwTableOverride_init_zero;
@@ -288,6 +299,24 @@ ZTEST(bh_fwtable_ccfgovr, test_max_tdp_limit_override_applies)
 		      "expected override to set max_tdp_limit=250");
 	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
 		      DEFAULT_TDP_LIMIT, "max_tdp_limit override must not clobber tdp_limit");
+}
+
+/**
+ * @brief Test that vdd_min can be overridden without touching other chip limits
+ */
+ZTEST(bh_fwtable_ccfgovr, test_vdd_min_override_applies)
+{
+	uint8_t body[16];
+	size_t body_len = encode_vdd_min_override(body, sizeof(body), 780U);
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+
+	write_bank(BANK_A_ADDR, &hdr, body, body_len);
+
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vdd_min, 780U,
+		      "expected override to set vdd_min=780");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
+		      DEFAULT_TDP_LIMIT, "vdd_min override must not clobber tdp_limit");
 }
 
 /**

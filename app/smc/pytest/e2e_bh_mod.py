@@ -434,6 +434,9 @@ def _check_tdp_reported(asic_id, value):
 
 
 OUT_OF_RANGE = [
+    # InitVoltagePPM clamps vdd_min to [650, 900] mV
+    ("chip_limits.vdd_min", 0, None),
+    ("chip_limits.vdd_min", 0xFFFFFFFF, None),
     ("chip_limits.tdp_limit", 0, _check_tdp_reported),
     ("chip_limits.tdp_limit", 0xFFFFFFFF, _check_tdp_reported),
     ("chip_limits.max_tdp_limit", 0, None),
