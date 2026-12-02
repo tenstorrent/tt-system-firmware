@@ -12,6 +12,15 @@ Major enhancements with this release include:
 
 ## Blackhole
 
+### DDR
+
+- Add `dram_table.mrisc_port_layout` to the firmware table, also settable through ccfgovr. `HARVEST_UNIFORM` chooses each GDDR's MRISC FW port from the translated slot it lands in, so that on chips with exactly one GDDR harvested, MRISC FW is at the same translated coordinates whichever GDDR is harvested. NOC translation itself is unchanged. The default, `LEGACY`, keeps a fixed port per GDDR.
+- Galaxy CF uses `HARVEST_UNIFORM`. All other boards, including P100A, use `LEGACY`.
+
+### Telemetry
+
+- Add `TAG_GDDR_MRISC_TRANSLATED_ROW` (93): the row of the MRISC FW port within each translated GDDR slot, one nibble per slot. With `HARVEST_UNIFORM` it is `0xF0200202` on every chip.
+
 ## Grendel
 
 <!-- Subsections can break down improvements by (area or board) -->
