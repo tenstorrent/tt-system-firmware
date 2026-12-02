@@ -20,6 +20,7 @@
 #include <pb_encode.h>
 #include <tenstorrent/tt_boot_fs.h>
 
+#include "fw_table.pb.h"
 #include "fw_table_override.pb.h"
 
 /* Mirror of drivers/misc/bh_fwtable/ccfgovr.h. */
@@ -53,6 +54,11 @@ static const struct device *const fwtable_dev = DEVICE_DT_GET(FWTABLE_NODE);
 #define FD_AREA_ERASE_SIZE 0x1000U
 
 #define DEFAULT_TDP_LIMIT 150U
+#define DEFAULT_VDD_MIN   700U
+#define DEFAULT_VDD_MAX   900U
+#define DEFAULT_ASIC_FMAX 1350U
+#define DEFAULT_FW_BUNDLE 0x13020000U
+
 /* Stands in for a cmfwcfg that pins the link speed, as the Galaxy tables do. */
 #define DEFAULT_ETH_SPEED 200U
 /* Distinct per instance so a pci0 override cannot silently rewrite pci1. */
@@ -84,6 +90,26 @@ static size_t encode_override(const FwTableOverride *ovr, uint8_t *out, size_t o
 	size_t total = stream.bytes_written;
 
 	/* Pad to 4 byte alignment for ccfgovr header requirement */
+	while ((total % 4U) != 0U) {
+		zassert_true(total < out_size, "padded body overruns buffer");
+		out[total++] = 0x00U;
+	}
+	return total;
+}
+
+/*
+ * Encode a full FwTable as an override body. proto3 drops zero fields, so
+ * only non-zero members of t reach the body.
+ */
+static size_t encode_fwtable_override(const FwTable *t, uint8_t *out, size_t out_size)
+{
+	pb_ostream_t stream = pb_ostream_from_buffer(out, out_size);
+
+	zassert_true(pb_encode_ex(&stream, FwTable_fields, t, PB_ENCODE_NULLTERMINATED),
+		     "pb_encode failed: %s", PB_GET_ERROR(&stream));
+
+	size_t total = stream.bytes_written;
+
 	while ((total % 4U) != 0U) {
 		zassert_true(total < out_size, "padded body overruns buffer");
 		out[total++] = 0x00U;
@@ -215,7 +241,11 @@ static void reset_fwtable(void)
 	FwTable *t = (FwTable *)tt_bh_fwtable_get_fw_table(fwtable_dev);
 
 	memset(t, 0, sizeof(*t));
+	t->fw_bundle_version = DEFAULT_FW_BUNDLE;
 	t->chip_limits.tdp_limit = DEFAULT_TDP_LIMIT;
+	t->chip_limits.vdd_min = DEFAULT_VDD_MIN;
+	t->chip_limits.vdd_max = DEFAULT_VDD_MAX;
+	t->chip_limits.asic_fmax = DEFAULT_ASIC_FMAX;
 	t->eth_property_table.has_eth_speed_override = true;
 	t->eth_property_table.eth_speed_override = DEFAULT_ETH_SPEED;
 	t->pci0_property_table.max_pcie_speed = DEFAULT_PCI0_SPEED;
@@ -278,16 +308,156 @@ ZTEST(bh_fwtable_ccfgovr, test_happy_path_active_bank_applies)
 ZTEST(bh_fwtable_ccfgovr, test_max_tdp_limit_override_applies)
 {
 	uint8_t body[16];
-	size_t body_len = encode_max_tdp_limit_override(body, sizeof(body), 250U);
+	size_t body_len = encode_max_tdp_limit_override(body, sizeof(body), 180U);
 	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
 
 	write_bank(BANK_A_ADDR, &hdr, body, body_len);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.max_tdp_limit, 250U,
-		      "expected override to set max_tdp_limit=250");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.max_tdp_limit, 180U,
+		      "expected override to set max_tdp_limit=180");
 	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
 		      DEFAULT_TDP_LIMIT, "max_tdp_limit override must not clobber tdp_limit");
+}
+
+/**
+ * @brief Test that a field fw_table_override.proto does not list still applies
+ *
+ * The firmware accepts any FwTable field; the allow-list lives in bh-mod.
+ */
+ZTEST(bh_fwtable_ccfgovr, test_field_outside_override_proto_applies)
+{
+	FwTable ovr = FwTable_init_zero;
+	uint8_t body[64];
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+	const FwTable *t = tt_bh_fwtable_get_fw_table(fwtable_dev);
+
+	ovr.has_chip_limits = true;
+	ovr.chip_limits.vdd_min = 780U;
+	ovr.chip_limits.asic_fmax = 1200U;
+	write_bank(BANK_A_ADDR, &hdr, body, encode_fwtable_override(&ovr, body, sizeof(body)));
+
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+	zassert_equal(t->chip_limits.vdd_min, 780U);
+	zassert_equal(t->chip_limits.asic_fmax, 1200U);
+	zassert_equal(t->chip_limits.vdd_max, DEFAULT_VDD_MAX,
+		      "fields absent from the override must keep their cmfwcfg value");
+	zassert_equal(t->chip_limits.tdp_limit, DEFAULT_TDP_LIMIT);
+	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev),
+		      CCFGOVR_STATE(APPLIED, EMPTY) | BH_FWTABLE_CCFGOVR_STATE_HAS_OVERRIDES);
+}
+
+/**
+ * @brief Test that an out-of-range value is dropped and the rest of the bank applies
+ */
+ZTEST(bh_fwtable_ccfgovr, test_out_of_range_override_is_dropped)
+{
+	FwTable ovr = FwTable_init_zero;
+	uint8_t body[64];
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+	const FwTable *t = tt_bh_fwtable_get_fw_table(fwtable_dev);
+
+	ovr.has_chip_limits = true;
+	ovr.chip_limits.vdd_min = 0xFFFFFFFFU;
+	ovr.chip_limits.vdd_max = 850U;
+	write_bank(BANK_A_ADDR, &hdr, body, encode_fwtable_override(&ovr, body, sizeof(body)));
+
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+	zassert_equal(t->chip_limits.vdd_min, DEFAULT_VDD_MIN,
+		      "out-of-range vdd_min must keep the cmfwcfg value");
+	zassert_equal(t->chip_limits.vdd_max, 850U, "in-range vdd_max must still apply");
+	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev),
+		      CCFGOVR_STATE(APPLIED, EMPTY) | BH_FWTABLE_CCFGOVR_STATE_HAS_OVERRIDES);
+}
+
+/**
+ * @brief Test that an explicit 0 below a field's range is dropped
+ */
+ZTEST(bh_fwtable_ccfgovr, test_zero_tdp_limit_override_is_dropped)
+{
+	uint8_t body[16];
+	size_t body_len = encode_tdp_limit_override(body, sizeof(body), 0U);
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+
+	write_bank(BANK_A_ADDR, &hdr, body, body_len);
+
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
+		      DEFAULT_TDP_LIMIT, "tdp_limit=0 is below 50 W and must be dropped");
+}
+
+/**
+ * @brief Test that signed fields are range-checked as signed
+ */
+ZTEST(bh_fwtable_ccfgovr, test_negative_margin_override_applies)
+{
+	FwTable ovr = FwTable_init_zero;
+	uint8_t body[64];
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+	const FwTable *t = tt_bh_fwtable_get_fw_table(fwtable_dev);
+
+	ovr.has_chip_limits = true;
+	ovr.chip_limits.voltage_margin = -50;
+	ovr.chip_limits.frequency_margin = -301;
+	write_bank(BANK_A_ADDR, &hdr, body, encode_fwtable_override(&ovr, body, sizeof(body)));
+
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+	zassert_equal(t->chip_limits.voltage_margin, -50);
+	zassert_equal(t->chip_limits.frequency_margin, 0, "-301 MHz is out of range");
+}
+
+static void apply_tdp_override(uint32_t tdp, uint32_t max_tdp)
+{
+	FwTable ovr = FwTable_init_zero;
+	uint8_t body[64];
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+
+	ovr.has_chip_limits = true;
+	ovr.chip_limits.tdp_limit = tdp;
+	ovr.chip_limits.max_tdp_limit = max_tdp;
+	write_bank(BANK_A_ADDR, &hdr, body, encode_fwtable_override(&ovr, body, sizeof(body)));
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+}
+
+/**
+ * @brief Test that a tdp_limit override above max_tdp_limit is dropped
+ */
+ZTEST(bh_fwtable_ccfgovr, test_tdp_limit_above_max_tdp_limit_is_dropped)
+{
+	const FwTable *t = tt_bh_fwtable_get_fw_table(fwtable_dev);
+
+	apply_tdp_override(180U, 170U);
+	zassert_equal(t->chip_limits.tdp_limit, DEFAULT_TDP_LIMIT,
+		      "tdp_limit above max_tdp_limit must keep the cmfwcfg value");
+	zassert_equal(t->chip_limits.max_tdp_limit, 170U);
+}
+
+/**
+ * @brief Test that a tdp_limit override up to max_tdp_limit applies
+ */
+ZTEST(bh_fwtable_ccfgovr, test_tdp_limit_at_max_tdp_limit_applies)
+{
+	apply_tdp_override(170U, 170U);
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit, 170U);
+}
+
+/**
+ * @brief Test that the cap uses max_tdp_limit after its own range check
+ *
+ * max_tdp_limit=250 is out of range and dropped, so the cmfwcfg value (0,
+ * unset) leaves only the 200 W range as the cap on tdp_limit.
+ */
+ZTEST(bh_fwtable_ccfgovr, test_tdp_limit_cap_uses_sanitized_max_tdp_limit)
+{
+	const FwTable *t = tt_bh_fwtable_get_fw_table(fwtable_dev);
+
+	apply_tdp_override(190U, 250U);
+	zassert_equal(t->chip_limits.max_tdp_limit, 0U);
+	zassert_equal(t->chip_limits.tdp_limit, 190U);
+
+	reset_fwtable();
+	apply_tdp_override(201U, 0U);
+	zassert_equal(t->chip_limits.tdp_limit, DEFAULT_TDP_LIMIT, "201 W is out of range");
 }
 
 /**
@@ -718,10 +888,11 @@ ZTEST(bh_fwtable_ccfgovr, test_bypass_cable_fault_override_applies)
 }
 
 /**
- * @brief Test that a reserved field cannot forge the bundle version
+ * @brief Test that an override cannot forge the bundle version
  *
- * FwTableOverride reserves field 1 (FwTable.fw_bundle_version). The decoder
- * must skip it and still apply the fields that follow.
+ * The body is decoded as a FwTable, so field 1 (fw_bundle_version) decodes;
+ * the firmware must restore the cmfwcfg value and still apply the fields that
+ * follow.
  */
 ZTEST(bh_fwtable_ccfgovr, test_reserved_bundle_version_field_ignored)
 {
@@ -732,87 +903,50 @@ ZTEST(bh_fwtable_ccfgovr, test_reserved_bundle_version_field_ignored)
 	write_bank(BANK_A_ADDR, &hdr, body, sizeof(body));
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->fw_bundle_version, 0U,
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->fw_bundle_version, DEFAULT_FW_BUNDLE,
 		      "override must not be able to set fw_bundle_version");
 	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit, 175U);
 }
 
-static void set_every_leaf(FwTableOverride *ovr)
-{
-	pb_field_iter_t top;
-	uint32_t value = 1000U;
-
-	zassert_true(pb_field_iter_begin(&top, FwTableOverride_fields, ovr));
-	do {
-		pb_field_iter_t leaf;
-
-		zassert_equal(PB_LTYPE(top.type), PB_LTYPE_SUBMESSAGE,
-			      "FwTableOverride field %u is not a submessage", top.tag);
-		*(bool *)top.pSize = true;
-		zassert_true(pb_field_iter_begin(&leaf, top.submsg_desc, top.pData));
-		do {
-			*(bool *)leaf.pSize = true;
-			switch (PB_LTYPE(leaf.type)) {
-			case PB_LTYPE_BOOL:
-				*(bool *)leaf.pData = true;
-				break;
-			case PB_LTYPE_UVARINT:
-				zassert_equal(leaf.data_size, sizeof(uint32_t));
-				*(uint32_t *)leaf.pData = value++;
-				break;
-			default:
-				zassert_unreachable("field %u.%u has a type this test does not set",
-						    top.tag, leaf.tag);
-			}
-		} while (pb_field_iter_next(&leaf));
-	} while (pb_field_iter_next(&top));
-}
-
 /**
- * @brief Test that every field in fw_table_override.proto is merged
+ * @brief Test that every fw_table_override.proto field matches FwTable
  *
- * Field numbers in FwTableOverride match FwTable, so each override leaf can
- * be found in FwTable by tag. A field added to the proto without a merge
- * branch in tt_bh_fwtable_apply_ccfgovr() fails here.
+ * The firmware decodes override banks as FwTable, so each field bh-mod can
+ * write must have the same tag, type and size in FwTable. A field added to
+ * the override proto with a mismatched number or type fails here.
  */
-ZTEST(bh_fwtable_ccfgovr, test_every_override_field_is_merged)
+ZTEST(bh_fwtable_ccfgovr, test_override_proto_matches_fwtable)
 {
 	FwTableOverride ovr = FwTableOverride_init_zero;
-	uint8_t body[128];
+	FwTable t = FwTable_init_zero;
 	pb_field_iter_t top;
-
-	set_every_leaf(&ovr);
-
-	size_t body_len = encode_override(&ovr, body, sizeof(body));
-	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
-
-	write_bank(BANK_A_ADDR, &hdr, body, body_len);
-	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-
-	const FwTable *t = tt_bh_fwtable_get_fw_table(fwtable_dev);
 
 	zassert_true(pb_field_iter_begin(&top, FwTableOverride_fields, &ovr));
 	do {
 		pb_field_iter_t dst_top;
 		pb_field_iter_t leaf;
 
-		zassert_true(pb_field_iter_begin_const(&dst_top, FwTable_fields, t));
+		zassert_equal(PB_LTYPE(top.type), PB_LTYPE_SUBMESSAGE,
+			      "FwTableOverride field %u is not a submessage", top.tag);
+		zassert_true(pb_field_iter_begin(&dst_top, FwTable_fields, &t));
 		zassert_true(pb_field_iter_find(&dst_top, top.tag), "FwTable has no field %u",
 			     top.tag);
+		zassert_equal(PB_LTYPE(dst_top.type), PB_LTYPE_SUBMESSAGE,
+			      "FwTable field %u is not a submessage", top.tag);
 		zassert_true(pb_field_iter_begin(&leaf, top.submsg_desc, top.pData));
 		do {
 			pb_field_iter_t dst_leaf;
 
-			zassert_true(pb_field_iter_begin_const(&dst_leaf, dst_top.submsg_desc,
-							       dst_top.pData));
+			zassert_true(
+				pb_field_iter_begin(&dst_leaf, dst_top.submsg_desc, dst_top.pData));
 			zassert_true(pb_field_iter_find(&dst_leaf, leaf.tag),
 				     "FwTable field %u has no field %u", top.tag, leaf.tag);
+			zassert_equal(PB_LTYPE(leaf.type), PB_LTYPE(dst_leaf.type),
+				      "field %u.%u has a different type in FwTable", top.tag,
+				      leaf.tag);
 			zassert_equal(leaf.data_size, dst_leaf.data_size,
 				      "field %u.%u has a different size in FwTable", top.tag,
 				      leaf.tag);
-			zassert_mem_equal(leaf.pData, dst_leaf.pData, leaf.data_size,
-					  "field %u.%u was not merged into FwTable", top.tag,
-					  leaf.tag);
 		} while (pb_field_iter_next(&leaf));
 	} while (pb_field_iter_next(&top));
 }

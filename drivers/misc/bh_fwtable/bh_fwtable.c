@@ -21,7 +21,6 @@
 
 #ifdef CONFIG_BH_FWTABLE_CCFGOVR
 #include "ccfgovr.h"
-#include "fw_table_override.pb.h"
 
 #define CCFGOVR_DECODE_BODY_MAX 512U
 BUILD_ASSERT(CCFGOVR_DECODE_BODY_MAX <= CCFGOVR_MAX_BODY_LEN,
@@ -358,6 +357,174 @@ static void ccfgovr_set_bank_state(struct bh_fwtable_data *data, size_t bank, ui
 	data->ccfgovr_state = (data->ccfgovr_state & ~mask) | FIELD_PREP(mask, state);
 }
 
+/*
+ * Hard limits for overridden values. An override outside its range is dropped
+ * and the cmfwcfg value kept, so a bad override behaves as if it were absent.
+ * Dropping rather than clamping keeps a garbage value from landing on the edge
+ * of the range (e.g. the highest vdd_min).
+ *
+ * The cmfwcfg table itself is not checked and may be outside these ranges
+ * (some boards ship tdc_limit = 500, or 0 for "unset" limits); consumers clamp
+ * it as before. Ranges mirror the clamps the consumers already apply:
+ * aiclk_ppm.h (AICLK_F*), voltage.c (VDD_*), throttler.c
+ * (throttler_limit_ranges) and vf_curve.c (*_MARGIN_*).
+ */
+struct ccfgovr_range {
+	const char *name;
+	size_t offset;
+	int32_t min;
+	int32_t max;
+};
+
+/*
+ * Every ranged field is 32 bits wide and compared as int32_t. An unsigned
+ * value of 2^31 or more then reads as negative and falls below the field's
+ * min, which must be >= 0 for unsigned fields. Both rules are checked at
+ * build time.
+ */
+#define CCFGOVR_RANGE(field, lo, hi)                                                               \
+	{.name = #field,                                                                           \
+	 .offset = offsetof(FwTable, field) +                                                      \
+		   0 * sizeof(char[(sizeof(((FwTable *)0)->field) == 4 &&                          \
+				    ((lo) >= 0 || (__typeof__(((FwTable *)0)->field))-1 < 0))      \
+					   ? 1                                                     \
+					   : -1]),                                                 \
+	 .min = lo,                                                                                \
+	 .max = hi}
+
+/*
+ * One entry per numeric FwTable field. Tags on each line:
+ *   [clamp]  matches a clamp or check the consumer already applies
+ *   [code]   follows from how the consumer uses the value
+ *   [unused] the firmware does not read the field; pinned to the shipped 0
+ *   [REVIEW] proposed bound with no firmware source; needs an owner's call
+ *
+ * Not listed, on purpose:
+ *   - bool fields: nanopb decodes any value to true or false.
+ *   - fw_bundle_version: always restored, see ccfgovr_sanitize().
+ *   - eth_property_table.eth_speed_override: has a has_ flag, so restoring
+ *     the value alone would turn a dropped override into an explicit 0
+ *     (auto-train). eth.c already rejects speeds the ETH FW lacks.
+ */
+static const struct ccfgovr_range ccfgovr_ranges[] = {
+	/* chip_limits */
+	CCFGOVR_RANGE(chip_limits.asic_fmax, 800, 1400),      /* [clamp] aiclk_ppm.h */
+	CCFGOVR_RANGE(chip_limits.vdd_max, 700, 900),         /* [clamp] voltage.c */
+	CCFGOVR_RANGE(chip_limits.vdd_min, 650, 900),         /* [clamp] voltage.c */
+	CCFGOVR_RANGE(chip_limits.voltage_margin, -150, 150), /* [clamp] vf_curve.c, mV */
+	/* [code] W; also capped by max_tdp_limit, see ccfgovr_sanitize() */
+	CCFGOVR_RANGE(chip_limits.tdp_limit, 50, 200),
+	CCFGOVR_RANGE(chip_limits.tdc_limit, 50, 400),          /* [clamp] throttler.c, A */
+	CCFGOVR_RANGE(chip_limits.thm_limit, 50, 100),          /* [clamp] throttler.c, C */
+	CCFGOVR_RANGE(chip_limits.tdc_fast_limit, 50, 500),     /* [clamp] throttler.c, A */
+	CCFGOVR_RANGE(chip_limits.therm_trip_l1_limit, 0, 0),   /* [unused] */
+	CCFGOVR_RANGE(chip_limits.bus_peak_limit, 0, 0),        /* [unused] */
+	CCFGOVR_RANGE(chip_limits.frequency_margin, -300, 300), /* [clamp] vf_curve.c, MHz */
+	CCFGOVR_RANGE(chip_limits.asic_fmin, 200, 1400),        /* [clamp] aiclk_ppm.h */
+	CCFGOVR_RANGE(chip_limits.gddr_thm_limit, 50, 100),     /* [clamp] throttler.c, C */
+	CCFGOVR_RANGE(chip_limits.board_power_limit, 50, 600),  /* [clamp] throttler.c, W */
+	/* [REVIEW] W added to the DMC power reading (cm2dm_msg.c); ships as 20 */
+	CCFGOVR_RANGE(chip_limits.additional_board_power, 0, 100),
+	CCFGOVR_RANGE(chip_limits.max_tdp_limit, 50, 200), /* [code] W, matches bh-mod */
+	/* [code] throttler.c turns 1..199 into 0 (auto); 0 or 200..1400 MHz is valid */
+	CCFGOVR_RANGE(chip_limits.kernel_throttler_stop_nops_freq, 0, 1400),
+	/* [REVIEW] C, 0 = unset (cat.c); ships as 95 */
+	CCFGOVR_RANGE(chip_limits.gddr_therm_trip_temp, 0, 110),
+	/* [REVIEW] C, 0 = unset (cat.c); ships as 110 */
+	CCFGOVR_RANGE(chip_limits.gddr_therm_trip_critical_temp, 0, 120),
+	/* [REVIEW] minutes (cat.c); ships as 1 */
+	CCFGOVR_RANGE(chip_limits.gddr_therm_trip_duration_min, 0, 60),
+
+	/* fan_table */
+	CCFGOVR_RANGE(fan_table.fan_table_point_x1, 0, 0), /* [unused] */
+	CCFGOVR_RANGE(fan_table.fan_table_point_x2, 0, 0), /* [unused] */
+	CCFGOVR_RANGE(fan_table.fan_table_point_y1, 0, 0), /* [unused] */
+	CCFGOVR_RANGE(fan_table.fan_table_point_y2, 0, 0), /* [unused] */
+
+	/* dram_table: one bit per GDDR instance, 8 instances */
+	CCFGOVR_RANGE(dram_table.dram_mask, 0, 0xFF),              /* [code] gddr.c */
+	CCFGOVR_RANGE(dram_table.soft_harvest_dram_mask, 0, 0xFF), /* [code] harvesting.c */
+
+	/* chip_harvesting_table */
+	CCFGOVR_RANGE(chip_harvesting_table.soft_harvesting_en, 0, 0), /* [unused] */
+	CCFGOVR_RANGE(chip_harvesting_table.soft_harvesting, 0, 0),    /* [unused] */
+
+	/* pci0_property_table */
+	CCFGOVR_RANGE(pci0_property_table.max_pcie_speed, 0, 5), /* [clamp] PCIe Gen 0..5 */
+	/* [code] pcie.c replaces any non-default BAR0/BAR2 size with the default */
+	CCFGOVR_RANGE(pci0_property_table.pcie_bar0_size, 0, 512),
+	CCFGOVR_RANGE(pci0_property_table.pcie_bar2_size, 0, 1),
+	/* [REVIEW] MiB, power of two checked in pcie.c; ships as 32768 */
+	CCFGOVR_RANGE(pci0_property_table.pcie_bar4_size, 0, 32768),
+	CCFGOVR_RANGE(pci0_property_table.pcie_mode, 0, 2),  /* [code] DISABLED/EP/RP */
+	CCFGOVR_RANGE(pci0_property_table.num_serdes, 0, 2), /* [clamp] harvesting.c */
+	/* [REVIEW] PCIe preset bit vector P0..P10; ships as 16, 32, 64 or 992 */
+	CCFGOVR_RANGE(pci0_property_table.pcie_gen3_eq_pset_req_vec, 0, 0x7FF),
+	/* [REVIEW] passed as uint8_t to libpciesd; ships as 1 */
+	CCFGOVR_RANGE(pci0_property_table.pcie_gen3_eq_fb_mode, 0, 1),
+	CCFGOVR_RANGE(pci0_property_table.pcie_gen4_eq_pset_req_vec, 0, 0x7FF), /* [REVIEW] */
+	CCFGOVR_RANGE(pci0_property_table.pcie_gen5_eq_pset_req_vec, 0, 0x7FF), /* [REVIEW] */
+
+	/* pci1_property_table: same as pci0 */
+	CCFGOVR_RANGE(pci1_property_table.max_pcie_speed, 0, 5),
+	CCFGOVR_RANGE(pci1_property_table.pcie_bar0_size, 0, 512),
+	CCFGOVR_RANGE(pci1_property_table.pcie_bar2_size, 0, 1),
+	CCFGOVR_RANGE(pci1_property_table.pcie_bar4_size, 0, 32768),
+	CCFGOVR_RANGE(pci1_property_table.pcie_mode, 0, 2),
+	CCFGOVR_RANGE(pci1_property_table.num_serdes, 0, 2),
+	CCFGOVR_RANGE(pci1_property_table.pcie_gen3_eq_pset_req_vec, 0, 0x7FF),
+	CCFGOVR_RANGE(pci1_property_table.pcie_gen3_eq_fb_mode, 0, 1),
+	CCFGOVR_RANGE(pci1_property_table.pcie_gen4_eq_pset_req_vec, 0, 0x7FF),
+	CCFGOVR_RANGE(pci1_property_table.pcie_gen5_eq_pset_req_vec, 0, 0x7FF),
+
+	/* eth_property_table: one bit per ETH instance, 14 instances */
+	CCFGOVR_RANGE(eth_property_table.eth_disable_mask, 0, 0x3FFF), /* [code] eth.c */
+
+	/* product_spec_harvesting */
+	/* [code] harvesting.c only soft-harvests one GDDR, and 8 - count is uint8_t */
+	CCFGOVR_RANGE(product_spec_harvesting.dram_disable_count, 0, 1),
+	/* [code] 14 Tensix columns (harvesting.c) */
+	CCFGOVR_RANGE(product_spec_harvesting.tensix_col_disable_count, 0, 14),
+};
+
+/*
+ * Undo the parts of an override the firmware refuses: fw_bundle_version, so a
+ * bank cannot forge the bundle version, and any value outside its range.
+ */
+static void ccfgovr_sanitize(const FwTable *base, FwTable *merged)
+{
+	if (merged->fw_bundle_version != base->fw_bundle_version) {
+		LOG_WRN("CCFGOVR: ignoring fw_bundle_version override");
+		merged->fw_bundle_version = base->fw_bundle_version;
+	}
+
+	for (size_t i = 0; i < ARRAY_SIZE(ccfgovr_ranges); i++) {
+		const struct ccfgovr_range *r = &ccfgovr_ranges[i];
+		int32_t *val = (int32_t *)((uint8_t *)merged + r->offset);
+		int32_t old = *(const int32_t *)((const uint8_t *)base + r->offset);
+
+		if (*val != old && (*val < r->min || *val > r->max)) {
+			LOG_WRN("CCFGOVR: ignoring %s = %d (0x%08x), outside [%d, %d]", r->name,
+				*val, (uint32_t)*val, r->min, r->max);
+			*val = old;
+		}
+	}
+
+	/*
+	 * An overridden tdp_limit may not exceed max_tdp_limit, checked against
+	 * the max after its own override is applied. 0 means max_tdp_limit is
+	 * unset, and the range above (at most 200 W) is the only cap.
+	 */
+	uint32_t max_tdp = merged->chip_limits.max_tdp_limit;
+
+	if (merged->chip_limits.tdp_limit != base->chip_limits.tdp_limit && max_tdp != 0U &&
+	    merged->chip_limits.tdp_limit > max_tdp) {
+		LOG_WRN("CCFGOVR: ignoring chip_limits.tdp_limit = %u, above max_tdp_limit = %u",
+			merged->chip_limits.tdp_limit, max_tdp);
+		merged->chip_limits.tdp_limit = base->chip_limits.tdp_limit;
+	}
+}
+
 void tt_bh_fwtable_apply_ccfgovr(const struct device *dev)
 {
 	struct bh_fwtable_data *data = dev->data;
@@ -414,102 +581,37 @@ void tt_bh_fwtable_apply_ccfgovr(const struct device *dev)
 		}
 
 		/*
-		 * Tags that are `reserved` in fw_table_override.proto are unknown
-		 * to FwTableOverride_fields and get silently skipped.
+		 * Decode the override as a FwTable on top of a copy of the
+		 * cmfwcfg table: nanopb with PB_DECODE_NOINIT overwrites only the
+		 * fields present in the body and merges submessages field by
+		 * field. The live table is untouched until the whole body decodes,
+		 * so a bank that fails part-way leaves no partial override.
+		 *
+		 * Which fields may be overridden is up to the host (bh-mod's
+		 * fw_table_override.proto). The firmware only refuses
+		 * fw_bundle_version and values outside ccfgovr_ranges.
+		 *
+		 * FwTable must have no repeated fields: a merge would append to
+		 * them instead of replacing them.
 		 */
-		FwTableOverride ovr = FwTableOverride_init_zero;
+		static FwTable merged;
 		pb_istream_t stream = pb_istream_from_buffer(body, order[i]->hdr.body_len);
 
-		if (!pb_decode_ex(&stream, FwTableOverride_fields, &ovr,
-				  PB_DECODE_NULLTERMINATED)) {
+		merged = data->fw_table;
+		if (!pb_decode_ex(&stream, FwTable_fields, &merged,
+				  PB_DECODE_NOINIT | PB_DECODE_NULLTERMINATED)) {
 			LOG_WRN("ccfgovr bank '%s' protobuf decode failed; trying next bank",
 				order[i]->tag);
 			ccfgovr_set_bank_state(data, bank, BH_FWTABLE_CCFGOVR_BANK_REJECTED);
 			continue;
 		}
 
+		ccfgovr_sanitize(&data->fw_table, &merged);
+		data->fw_table = merged;
+
 		ccfgovr_set_bank_state(data, bank, BH_FWTABLE_CCFGOVR_BANK_APPLIED);
 		data->ccfgovr_state |= BH_FWTABLE_CCFGOVR_STATE_HAS_OVERRIDES;
 		data->ccfgovr_seq = order[i]->hdr.seq;
-
-		/*
-		 * Allow-listed merge. Add one branch here for each field exposed
-		 * in fw_table_override.proto; keep this list in sync with the
-		 * `optional` declarations there.
-		 */
-		if (ovr.has_chip_limits && ovr.chip_limits.has_tdp_limit) {
-			LOG_INF("CCFGOVR override: chip_limits.tdp_limit = %u",
-				ovr.chip_limits.tdp_limit);
-			data->fw_table.chip_limits.tdp_limit = ovr.chip_limits.tdp_limit;
-		}
-
-		if (ovr.has_chip_limits && ovr.chip_limits.has_max_tdp_limit) {
-			LOG_INF("CCFGOVR override: chip_limits.max_tdp_limit = %u",
-				ovr.chip_limits.max_tdp_limit);
-			data->fw_table.chip_limits.max_tdp_limit = ovr.chip_limits.max_tdp_limit;
-		}
-
-		if (ovr.has_chip_limits && ovr.chip_limits.has_kernel_throttler_stop_nops_freq) {
-			LOG_INF("CCFGOVR override: chip_limits.kernel_throttler_stop_nops_freq = "
-				"%u",
-				ovr.chip_limits.kernel_throttler_stop_nops_freq);
-			data->fw_table.chip_limits.kernel_throttler_stop_nops_freq =
-				ovr.chip_limits.kernel_throttler_stop_nops_freq;
-		}
-
-		if (ovr.has_feature_enable && ovr.feature_enable.has_kernel_throttler_at_floor_en) {
-			LOG_INF("CCFGOVR override: feature_enable.kernel_throttler_at_floor_en = "
-				"%u",
-				ovr.feature_enable.kernel_throttler_at_floor_en);
-			data->fw_table.feature_enable.kernel_throttler_at_floor_en =
-				ovr.feature_enable.kernel_throttler_at_floor_en;
-		}
-
-		if (ovr.has_dram_table && ovr.dram_table.has_soft_harvest_dram_mask) {
-			LOG_INF("CCFGOVR override: dram_table.soft_harvest_dram_mask = 0x%x",
-				ovr.dram_table.soft_harvest_dram_mask);
-			data->fw_table.dram_table.soft_harvest_dram_mask =
-				ovr.dram_table.soft_harvest_dram_mask;
-			data->fw_table.has_dram_table = true;
-		}
-
-		if (ovr.has_feature_enable && ovr.feature_enable.has_gddr_therm_trip_en) {
-			LOG_INF("CCFGOVR override: feature_enable.gddr_therm_trip_en = %u",
-				ovr.feature_enable.gddr_therm_trip_en);
-			data->fw_table.feature_enable.gddr_therm_trip_en =
-				ovr.feature_enable.gddr_therm_trip_en;
-		}
-
-		if (ovr.has_feature_enable && ovr.feature_enable.has_bypass_cable_fault_detection) {
-			LOG_INF("CCFGOVR override: feature_enable.bypass_cable_fault_detection = "
-				"%u",
-				ovr.feature_enable.bypass_cable_fault_detection);
-			data->fw_table.feature_enable.bypass_cable_fault_detection =
-				ovr.feature_enable.bypass_cable_fault_detection;
-		}
-
-		if (ovr.has_eth_property_table && ovr.eth_property_table.has_eth_speed_override) {
-			LOG_INF("CCFGOVR override: eth_property_table.eth_speed_override = %u",
-				ovr.eth_property_table.eth_speed_override);
-			data->fw_table.eth_property_table.eth_speed_override =
-				ovr.eth_property_table.eth_speed_override;
-			data->fw_table.eth_property_table.has_eth_speed_override = true;
-			data->fw_table.has_eth_property_table = true;
-		}
-
-		if (ovr.has_pci0_property_table && ovr.pci0_property_table.has_max_pcie_speed) {
-			LOG_INF("CCFGOVR override: pci0_property_table.max_pcie_speed = %u",
-				ovr.pci0_property_table.max_pcie_speed);
-			data->fw_table.pci0_property_table.max_pcie_speed =
-				ovr.pci0_property_table.max_pcie_speed;
-		}
-
-		if (ovr.has_pci1_property_table && ovr.pci1_property_table.has_max_pcie_speed) {
-			LOG_INF("CCFGOVR override: pci1_property_table.max_pcie_speed = %u",
-				ovr.pci1_property_table.max_pcie_speed);
-			data->fw_table.pci1_property_table.max_pcie_speed =
-				ovr.pci1_property_table.max_pcie_speed;
-		}
 
 		return;
 	}
