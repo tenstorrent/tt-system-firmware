@@ -16,7 +16,7 @@ chip_limits {
   frequency_margin: 0
   gddr_thm_limit: 89
   kernel_throttler_stop_nops_freq: 0
-  max_tdp_limit: 200
+  max_tdp_limit: 180
 }
 
 feature_enable {
