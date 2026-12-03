@@ -1,0 +1,23 @@
+/*
+ * Copyright (c) 2026 Tenstorrent AI ULC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&fwtable {
+	flash-dev = <&spi_flash>;
+	status = "okay";
+};
+
+/*
+ * The board devicetree limits CSM to 192 KiB, which is not enough for a ztest
+ * image that links the whole bh_arc mission library -- it overflows SRAM by
+ * ~27 KiB. CSM is physically 512 KiB at 0x1000_0000. A ztest is flashed bare
+ * by tt_bootstrap (no MCUboot), so the 96 KiB bootloader and 412 KiB app
+ * partitions the SMC application carves out do not apply here and the image
+ * has the region to itself. The one part that is not ours is the 4 KiB shared
+ * region at 0x1007_f000, which holds retained memory and boot info, so stop
+ * exactly there rather than taking the full 512 KiB.
+ */
+&csm {
+	reg = <0x10000000 0x7f000>; /* 508 KiB: all of CSM below csm_shared */
+};
