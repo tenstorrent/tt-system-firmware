@@ -5,9 +5,14 @@
  */
 
 /*
+ * The firmware decodes ccfgovr banks as a FwTable, so it accepts any FwTable
+ * field; this message is the host-side allow-list that bh-mod (luwen) vendors.
+ * Field numbers and types must match FwTable.
+ *
  * To expose a new field for override, remove its number from the reserved
- * list, add the matching optional line, and add a one-line merge in
- * tt_bh_fwtable_apply_ccfgovr.
+ * list and add the matching optional line, then re-vendor this file into
+ * luwen. No firmware change is needed unless the field needs a hard range in
+ * ccfgovr_ranges in bh_fwtable.c.
  */
 
 syntax = "proto3";
@@ -16,8 +21,8 @@ message FwTableOverride {
 
   /*
    * Field numbers reserved to match the FwTable layout. fw_bundle_version
-   * (FwTable field 1) is deliberately reserved here so tt-mod cannot forge
-   * a bundle version.
+   * (FwTable field 1) is deliberately reserved here, and the firmware also
+   * ignores it in a bank, so an override cannot forge a bundle version.
    */
   reserved 1, 4, 6, 10;
 
