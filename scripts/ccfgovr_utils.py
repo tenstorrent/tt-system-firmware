@@ -57,6 +57,7 @@ TAG_CCFGOVR_SEQ = 82
 # bh-mod path -> (FwTableOverride field, submessage field) from
 # fw_table_override.proto. Every leaf is a varint.
 FIELDS = {
+    "chip_limits.vdd_min": (2, 3),
     "chip_limits.tdp_limit": (2, 5),
     "chip_limits.max_tdp_limit": (2, 16),
     "chip_limits.kernel_throttler_stop_nops_freq": (2, 17),
