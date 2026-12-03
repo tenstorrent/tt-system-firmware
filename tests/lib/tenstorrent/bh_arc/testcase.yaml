@@ -3,3 +3,11 @@ tests:
     platform_allow: native_sim
     extra_args: DTC_OVERLAY_FILE=app.overlay
     tags: bh_arc
+  lib.tenstorrent.bh_arc.galaxy_power:
+    platform_allow: native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    extra_args: DTC_OVERLAY_FILE=app.overlay
+    extra_configs:
+      - CONFIG_TT_GALAXY_POWER_CONTROLLER=y
+    tags: bh_arc

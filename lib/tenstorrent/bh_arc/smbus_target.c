@@ -8,10 +8,12 @@
 #include "status_reg.h"
 #include "dw_apb_i2c.h"
 #include "cm2dm_msg.h"
+#include "chip_info.h"
 #include "throttler.h"
 #include "asic_state.h"
 #include "smbus_target.h"
 #include "fan_ctrl.h"
+#include "galaxy_power.h"
 
 #include <stdint.h>
 
@@ -31,6 +33,39 @@
 
 /***Start of SMBus handlers***/
 static const struct device *smbus_target = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(smbus_target0));
+
+#ifndef CONFIG_TT_SMC_RECOVERY
+
+static uint32_t bmc_power_register;
+
+static int32_t BmcPowerLimitWrite(const uint8_t *data, uint8_t size)
+{
+	if (size != sizeof(bmc_power_register)) {
+		return -1;
+	}
+
+	uint32_t value = sys_get_le32(data);
+
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	if (bh_chip_info_is_ubb()) {
+		uint16_t measured_power_w = (uint16_t)(value & 0xFFFF);
+		uint16_t target_power_w = (uint16_t)((value >> 16) & 0xFFFF);
+
+		galaxy_power_receive(target_power_w, measured_power_w);
+	}
+#endif
+	bmc_power_register = value;
+	return 0;
+}
+
+static int32_t BmcPowerLimitRead(uint8_t *data, uint8_t *size)
+{
+	*size = sizeof(bmc_power_register);
+	sys_put_le32(bmc_power_register, data);
+	return 0;
+}
+
+#endif
 
 static int32_t Dm2CmSendFanSpeedHandler(const uint8_t *data, uint8_t size)
 {
@@ -138,6 +173,10 @@ static const struct smbus_cmd_registration smbus_cmds[] = {
 					  Dm2CmReadControlData),
 	SMBUS_CMD_WRITE_WORD_ENTRY(CMFW_SMBUS_POWER_LIMIT, 1U, Dm2CmSetBoardPowerLimit),
 	SMBUS_CMD_WRITE_WORD_ENTRY(CMFW_SMBUS_POWER_INSTANT, 1U, Dm2CmSendPowerHandler),
+
+	SMBUS_CMD_BLOCK_WR_BLOCK_RD_ENTRY(CMFW_SMBUS_BMC_POWER_LIMIT_WRITE, 0U,
+					  BmcPowerLimitWrite, BmcPowerLimitRead),
+
 	SMBUS_CMD_WRITE_BYTE_ENTRY(CMFW_SMBUS_TELEMETRY_READ_CRC, 1U, SMBusTelemRegHandler),
 	SMBUS_CMD_BLOCK_RD_ENTRY(CMFW_SMBUS_TELEMETRY_READ_CRC_DATA, 1U, SMBusTelemDataHandler),
 	SMBUS_CMD_WRITE_WORD_ENTRY(CMFW_SMBUS_THERM_TRIP_COUNT, 1U, Dm2CmSendThermTripCountHandler),
@@ -157,7 +196,6 @@ static const struct smbus_cmd_registration smbus_cmds[] = {
 static int InitSmbusTarget(void)
 {
 	SetPostCode(POST_CODE_SRC_CMFW, POST_CODE_ARC_INIT_STEPB);
-
 
 	if (!device_is_ready(smbus_target)) {
 		printk("SMBUS target device not ready\n");
