@@ -51,6 +51,8 @@ message FwTableOverride {
     reserved 1, 2;
 
     optional uint32 soft_harvest_dram_mask = 3;
+    /* A FwTable.DramTable.MriscPortLayout value. */
+    optional uint32 mrisc_port_layout = 4;
   }
 
   message PciPropertyTable {

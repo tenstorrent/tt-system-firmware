@@ -68,6 +68,19 @@ message FwTable {
     uint32 dram_mask = 1;
     bool dram_mask_en = 2;
     uint32 soft_harvest_dram_mask = 3;
+    MriscPortLayout mrisc_port_layout = 4;
+
+    /* Which noc2axi port of each GDDR runs MRISC FW, and so is the NOC 0 endpoint. */
+    enum MriscPortLayout {
+      /* Fixed port per GDDR instance. */
+      LEGACY = 0;
+      /*
+       * With exactly one GDDR harvested and NOC translation enabled, MRISC
+       * FW is at the same translated coordinates whichever GDDR is
+       * harvested. Otherwise LEGACY.
+       */
+      HARVEST_UNIFORM = 1;
+    }
   }
 
   message ChipHarvestingTable {

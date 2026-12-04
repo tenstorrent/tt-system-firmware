@@ -203,6 +203,10 @@ ZTEST(bh_fwtable_sim, test_fw_table_loaded)
 	zassert_equal(fw->chip_limits.tdp_limit, expected->tdp_limit,
 		      "[%s] tdp_limit: expected %u, got %u", expected->name, expected->tdp_limit,
 		      fw->chip_limits.tdp_limit);
+	/* Only GALAXY_CF sets a layout; omitting it must mean LEGACY. */
+	zassert_equal(fw->dram_table.mrisc_port_layout, FwTable_DramTable_MriscPortLayout_LEGACY,
+		      "[%s] mrisc_port_layout: expected LEGACY, got %d", expected->name,
+		      fw->dram_table.mrisc_port_layout);
 
 	TC_PRINT("[%s] asic_fmax = %u, asic_fmin = %u\n", expected->name, fw->chip_limits.asic_fmax,
 		 fw->chip_limits.asic_fmin);

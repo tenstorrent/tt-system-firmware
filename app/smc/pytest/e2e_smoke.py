@@ -61,6 +61,7 @@ TTZP = Path(__file__).parents[3]
 sys.path.append(str(TTZP / "scripts"))
 from pcie_utils import rescan_pcie  # noqa: E402
 import smc_test_recovery  # noqa: E402
+import gddr_mrisc_layout  # noqa: E402
 import dmc_reset  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -936,6 +937,36 @@ def test_telemetry_asic_id_from_functional_efuse(arc_chip_dut, asic_id):
     assert telem_low == expected_low, (
         f"TAG_ASIC_ID_LOW mismatch: telemetry=0x{telem_low:08x}, "
         f"efuse=0x{expected_low:08x}"
+    )
+
+
+def _mrisc_port_layout(board_name):
+    """The board's fw_table dram_table.mrisc_port_layout"""
+    board = (board_name or "").lower().replace("-", "_")
+    if "galaxy_cf" in board:
+        return gddr_mrisc_layout.HARVEST_UNIFORM
+    return gddr_mrisc_layout.LEGACY
+
+
+def test_gddr_mrisc_telemetry(arc_chip_dut, asic_id, board_name):
+    """
+    TAG_GDDR_MRISC_NOC2AXI_PORT and TAG_GDDR_MRISC_TRANSLATED_ROW match the
+    board's MRISC port layout for its GDDR harvesting
+    """
+    arc_chip = pyluwen.detect_chips()[asic_id]
+
+    enabled = read_telem(arc_chip, gddr_mrisc_layout.TAG_ENABLED_GDDR)
+    translation = bool(read_telem(arc_chip, gddr_mrisc_layout.TAG_NOC_TRANSLATION))
+    expected = gddr_mrisc_layout.telemetry_words(
+        enabled, _mrisc_port_layout(board_name), translation
+    )
+    actual = (
+        read_telem(arc_chip, gddr_mrisc_layout.TAG_GDDR_MRISC_NOC2AXI_PORT),
+        read_telem(arc_chip, gddr_mrisc_layout.TAG_GDDR_MRISC_TRANSLATED_ROW),
+    )
+    assert actual == expected, (
+        f"GDDR enabled {enabled:#04x}: got ({actual[0]:#010x}, {actual[1]:#010x}), "
+        f"expected ({expected[0]:#010x}, {expected[1]:#010x})"
     )
 
 
