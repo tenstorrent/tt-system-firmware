@@ -1,0 +1,8 @@
+board:
+  name: tt_qsr3a2
+  full_name: Tenstorrent Quasar 3 A2 Board
+  vendor: tenstorrent
+  socs:
+    - name: tt_quasar
+    - name: tt_keraunos
+    - name: tt_mimir
