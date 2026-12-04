@@ -72,6 +72,12 @@ uint32_t read_reg_fake_one_mrisc_busy(uint32_t addr)
 	return 0;
 }
 
+/**
+ * @brief Power setting fails with EBUSY when the MRISC register is busy.
+ * @details Makes the message register read as busy and checks set_mrisc_power_setting(true)
+ * returns -EBUSY.
+ * @ingroup tests_bh_arc_gddr
+ */
 ZTEST(gddr, test_mrisc_busy_failed)
 {
 	ReadReg_fake.custom_fake = read_reg_fake_mrisc_busy;
@@ -80,7 +86,12 @@ ZTEST(gddr, test_mrisc_busy_failed)
 	zassert_equal(ret, -EBUSY);
 }
 
-/* One unresponsive MRISC must not stop the other instances from getting the message. */
+/**
+ * @brief One unresponsive MRISC does not stop the others getting the message.
+ * @details Makes one instance's mailbox read as busy. Checks set_mrisc_power_setting(true) returns
+ * -EBUSY, the other instances are still messaged and only the busy one is in the failed mask.
+ * @ingroup tests_bh_arc_gddr
+ */
 ZTEST(gddr, test_mrisc_one_busy_others_messaged)
 {
 	mrisc_msg_read_count = 0U;
@@ -96,7 +107,12 @@ ZTEST(gddr, test_mrisc_one_busy_others_messaged)
 	num_mrisc_msgs = 0U;
 }
 
-/* An MRISC fails a message when it stops responding, not on every message after that. */
+/**
+ * @brief A known unresponsive MRISC fails only the message it stops responding on.
+ * @details Fails the first power setting with -EBUSY. Checks the next one returns 0 while the
+ * instance stays in the failed mask and the others are still messaged.
+ * @ingroup tests_bh_arc_gddr
+ */
 ZTEST(gddr, test_mrisc_known_unresponsive_does_not_fail_again)
 {
 	ReadReg_fake.custom_fake = read_reg_fake_one_mrisc_busy;
@@ -115,7 +131,12 @@ ZTEST(gddr, test_mrisc_known_unresponsive_does_not_fail_again)
 	num_mrisc_msgs = 0U;
 }
 
-/* Each instance's PHY power state follows what that instance did. */
+/**
+ * @brief Each instance's PHY power state follows what that instance did.
+ * @details Powers down with one instance busy so it stays on, then powers every PHY down and back
+ * up. Checks the PHY-off mask after each step.
+ * @ingroup tests_bh_arc_gddr
+ */
 ZTEST(gddr, test_mrisc_phy_power_tracked_per_instance)
 {
 	zexpect_equal(get_mrisc_phy_off_mask(), 0U);
@@ -134,6 +155,12 @@ ZTEST(gddr, test_mrisc_phy_power_tracked_per_instance)
 	zexpect_equal(get_mrisc_phy_off_mask(), 0U);
 }
 
+/**
+ * @brief Power setting fails with ETIMEDOUT when MRISC never responds.
+ * @details Keeps the message register busy past the timeout and checks
+ * set_mrisc_power_setting(true) returns -ETIMEDOUT.
+ * @ingroup tests_bh_arc_gddr
+ */
 ZTEST(gddr, test_mrisc_timed_out)
 {
 	ReadReg_fake.custom_fake = read_reg_fake_mrisc_timed_out;
@@ -142,6 +169,11 @@ ZTEST(gddr, test_mrisc_timed_out)
 	zassert_equal(ret, -ETIMEDOUT);
 }
 
+/**
+ * @brief Powering on sends a PHY wakeup message to every GDDR.
+ * @details Checks set_mrisc_power_setting(true) succeeds and writes one wakeup message per GDDR.
+ * @ingroup tests_bh_arc_gddr
+ */
 ZTEST(gddr, test_mrisc_power_on)
 {
 	WriteReg_fake.custom_fake = write_reg_fake_count_mrisc_msgs;
@@ -157,6 +189,12 @@ ZTEST(gddr, test_mrisc_power_on)
 	num_mrisc_msgs = 0U;
 }
 
+/**
+ * @brief Powering off sends a PHY powerdown message to every GDDR.
+ * @details Checks set_mrisc_power_setting(false) succeeds and writes one powerdown message per
+ * GDDR.
+ * @ingroup tests_bh_arc_gddr
+ */
 ZTEST(gddr, test_mrisc_power_off)
 {
 	WriteReg_fake.custom_fake = write_reg_fake_count_mrisc_msgs;
