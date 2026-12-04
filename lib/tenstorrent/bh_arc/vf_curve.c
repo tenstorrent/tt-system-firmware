@@ -36,7 +36,7 @@
 #define RO_SS_THRESHOLD        2500.0F
 #define FREQ_THRESHOLD_MHZ     1200.0F
 #define SS_MARGIN_MV           20.0F
-#define FF_LOW_FREQ_MARGIN_MV  0.0F
+#define FF_LOW_FREQ_MARGIN_MV  20.0F
 #define FF_HIGH_FREQ_MARGIN_MV 20.0F
 
 /* Legacy VF curve coefficients (fallback for missing efuse) */
