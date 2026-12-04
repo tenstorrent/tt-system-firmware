@@ -1,3 +1,14 @@
+# v19.17.2
+
+We are pleased to announce the release of TT System Firmware version 19.17.2 🥳🎉.
+
+This is a patch release on top of v19.17.1. It includes the following updates for `orion_slt` boards:
+- Adding eFuse burn support through a new SMC message (`TT_SMC_MSG_EFUSE_BURN_BITS`), enabled only on `orion_slt`
+- Disabling the GDDR CA latch
+- Updating `pci1` `num_serdes` from 2 to 1 in the firmware table
+
+No other boards are affected.
+
 # v19.17.1
 
 We are pleased to announce the release of TT System Firmware version 19.17.1 🥳🎉.
@@ -7,8 +18,6 @@ This is a patch release on top of v19.17.0. It includes the following updates:
   - As a result, Galaxy idle power increases by 1.6 kW
 
 # v19.17.0
-
-> This is a working draft for the up-coming 19.17.0 release.
 
 We are pleased to announce the release of TT System Firmware version 19.17.0 🥳🎉.
 
