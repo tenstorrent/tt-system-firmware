@@ -82,8 +82,17 @@ typedef struct {
 	/** @brief Extended board ID. */
 	uint32_t extended_board_id: 1;
 
+	/** @brief Device event reporting.
+	 *
+	 * When enabled, firmware publishes the device event ring in
+	 * @ref TAG_EVENT_RING_ADDR and, while NOC translation is active, forwards tile
+	 * events to it. This bit is set by the firmware table
+	 * (feature_enable.device_events_en) at boot.
+	 */
+	uint32_t device_events: 1;
+
 	/** @brief Reserved for future use. */
-	uint32_t reserved: 29;
+	uint32_t reserved: 28;
 } telemetry_feature_flags_bits_0_t;
 
 /** @brief Packed 32-bit representation of @ref telemetry_feature_flags_bits_0_t. */
@@ -471,6 +480,7 @@ typedef union {
  *   kernel-throttler-at-AICLK-floor feature.
  * - bit 1 (`gddr_therm_trip`): firmware supports the GDDR thermal-trip action.
  * - bit 2 (`extended_board_id`): the board uses an extended board ID.
+ * - bit 3 (`device_events`): firmware supports device event reporting.
  */
 #define TAG_FW_CAPABILITIES_0 78
 
@@ -483,6 +493,8 @@ typedef union {
  * - bit 1 (`gddr_therm_trip`): GDDR thermal-trip action is enabled.
  * - bit 2 (`extended_board_id`): the board uses an extended board ID; this is
  *   a board property and is not runtime-enabled.
+ * - bit 3 (`device_events`): device event reporting is enabled, i.e. the event
+ *   ring is published. Set from the firmware table at boot, not runtime-enabled.
  *
  * Runtime control:
  * - The host can enable or disable bit 0 with @ref TT_SMC_MSG_CHARACTERISATION
@@ -528,12 +540,18 @@ typedef union {
 /** @brief Lower 32 bits of the extended board ID as flashed. */
 #define TAG_BOARD_ID_EXT_LOW 85
 
+/** @brief CSM address of the device event ring, 0 if not published.
+ *
+ * See @ref ttfw_device_events.
+ */
+#define TAG_EVENT_RING_ADDR 86
+
 /** @} */ /* end of telemetry_tag group */
 
 /* Not a real tag, signifies the last tag in the list.
  * MUST be incremented if new tags are defined.
  */
-#define TAG_COUNT 86
+#define TAG_COUNT 87
 
 /** @brief Default periodic telemetry update interval in milliseconds. */
 #define TELEM_UPDATE_INTERVAL_DEFAULT_MS 100
@@ -579,6 +597,8 @@ void UpdateTelemetryGddrThermTrip(bool enabled);
  * @ref telemetry_feature_flags_bits_0_t.
  */
 telemetry_feature_flags_bits_0_t GetActiveFeatures(void);
+/** @brief Publish the CSM address of the device event ring. */
+void UpdateTelemetryEventRing(uint32_t ring_addr);
 bool GetTelemetryTagValid(uint16_t tag);
 uint32_t GetTelemetryTag(uint16_t tag);
 

@@ -25,6 +25,7 @@
 #include "aiclk_ppm.h"
 #include "cat.h"
 #include "cm2dm_msg.h"
+#include "device_events.h"
 #include "fan_ctrl.h"
 #include "functional_efuse.h"
 #include "harvesting.h"
@@ -183,6 +184,7 @@ static struct telemetry_table telemetry_table = {
 		[78] = {TAG_BOARD_ID_EXT_HIGH, TELEM_OFFSET(TAG_BOARD_ID_EXT_HIGH)},
 		[79] = {TAG_BOARD_ID_EXT_MIDDLE, TELEM_OFFSET(TAG_BOARD_ID_EXT_MIDDLE)},
 		[80] = {TAG_BOARD_ID_EXT_LOW, TELEM_OFFSET(TAG_BOARD_ID_EXT_LOW)},
+		[81] = {TAG_EVENT_RING_ADDR, TELEM_OFFSET(TAG_EVENT_RING_ADDR)},
 	},
 };
 /* clang-format on */
@@ -402,6 +404,8 @@ void telemetry_platform_write_static(uint32_t app_version)
 	fw_capabilities.bits.kernel_nops_at_aiclk_fmin = 1U;
 	fw_capabilities.bits.gddr_therm_trip = 1U;
 	fw_capabilities.bits.extended_board_id = read_only->has_board_id_high ? 1U : 0U;
+	/* Recovery firmware does not build device events. */
+	fw_capabilities.bits.device_events = IS_ENABLED(CONFIG_TT_SMC_RECOVERY) ? 0U : 1U;
 	telemetry[TAG_FW_CAPABILITIES_0] = fw_capabilities.u32_all;
 
 	active_config.bits.kernel_nops_at_aiclk_fmin =
@@ -409,6 +413,10 @@ void telemetry_platform_write_static(uint32_t app_version)
 			->feature_enable.kernel_throttler_at_floor_en;
 	active_config.bits.gddr_therm_trip =
 		tt_bh_fwtable_get_fw_table(fwtable_dev)->feature_enable.gddr_therm_trip_en;
+#ifndef CONFIG_TT_SMC_RECOVERY
+	/* The same check that decides whether the event ring is published. */
+	active_config.bits.device_events = DeviceEventsEnabled();
+#endif
 	telemetry[TAG_FW_ACTIVE_CONFIG_0] = active_config.u32_all;
 }
 

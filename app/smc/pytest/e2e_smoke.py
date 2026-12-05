@@ -136,6 +136,26 @@ TT_SMC_MSG_CHARACTERISATION = 0xC6
 TT_SMC_MSG_COUNTER = 0x35
 TT_SMC_MSG_TOGGLE_GDDR_RESET = 0xB6
 TT_SMC_MSG_TOGGLE_ETH_RESET = 0xB0
+TT_SMC_MSG_TEST_CMD = 0x91
+
+# Test submessage IDs (TT_SMC_MSG_TEST_CMD)
+TT_SUB_MSG_TEST_EVENT_RECORD = 0x1
+
+# Device event ring (lib/tenstorrent/bh_arc/device_events.h)
+EVENT_RING_MAGIC = 0x54455652  # "TEVR"
+EVENT_RING_VERSION = 1
+EVENT_RING_HEADER_SIZE = 32
+EVENT_RING_ENTRY_SIZE = 32
+EVENT_RING_NUM_ENTRIES = 64
+EVENT_RING_WPTR = 16
+EVENT_RING_RPTR = 20
+EVENT_RING_OVERFLOW = 24
+EVENT_RING_TEST_MAX_REPEAT = 1024
+EVENT_TYPE_TEST = 0x0000
+EVENT_TYPE_EVENTS_SUPPRESSED = 0x0001
+
+# Message status codes (Zephyr errno values)
+MSG_STATUS_EINVAL = 22
 
 # ETH toggle reset (eth_tile_reset_rqst) — response[1] uses eth_reset_err from ARC
 ETH_RESET_ERR_INVALID_MASK = 1
@@ -156,6 +176,7 @@ TAG_ASIC_ID_HIGH = 61
 TAG_ASIC_ID_LOW = 62
 TAG_HOST_AICLK_LIMIT = 70
 TAG_KERNEL_THROTTLER = 75
+TAG_EVENT_RING_ADDR = 86
 
 NUM_PD = 16
 NUM_VM = 8
@@ -551,6 +572,145 @@ def test_arc_msg(arc_chip_dut, asic_id):
     assert response[0] == 21, "SMC did not respond to test message"
     assert response[1] == 0, "SMC response invalid"
     logger.info('SMC ping message response "%d"', response[0])
+
+
+def _test_cmd(arc_chip, submsg_id, payload):
+    """Send TT_SMC_MSG_TEST_CMD with the given submessage ID; payload fills words 1 onward."""
+    request = [TT_SMC_MSG_TEST_CMD | submsg_id << 8] + list(payload)
+    request += [0] * (8 - len(request))
+    return arc_chip.as_bh().arc_msg_buf(request)
+
+
+def _event_record(arc_chip, type_, source, repeat, cause, data):
+    """Send the event record test command; returns (status, wptr after the append)."""
+    response = _test_cmd(
+        arc_chip,
+        TT_SUB_MSG_TEST_EVENT_RECORD,
+        [type_ | source << 16, repeat, cause, data[0], data[1], data[2]],
+    )
+    return response[0] & 0xFF, response[1]
+
+
+def _read_event(arc_chip, ring, seq):
+    base = (
+        ring
+        + EVENT_RING_HEADER_SIZE
+        + (seq % EVENT_RING_NUM_ENTRIES) * EVENT_RING_ENTRY_SIZE
+    )
+    w = [arc_chip.axi_read32(base + 4 * i) for i in range(8)]
+    return {
+        "seq": w[0],
+        "type": w[1] & 0xFFFF,
+        "source": w[1] >> 16,
+        "cause": w[2],
+        "data": w[3:6],
+        "timestamp": w[6] | w[7] << 32,
+    }
+
+
+def test_device_event_ring(arc_chip_dut, asic_id):
+    """
+    Checks the device event ring through the event record test command: the ring is
+    published in telemetry, records round-trip every field in order, invalid requests are
+    rejected without changing state, and a full ring drops and counts records.
+
+    A KMD with event support drains the ring on its own. The round trip does not depend on
+    the read pointer, and the overflow check runs only when nothing else is draining.
+    """
+    arc_chip = pyluwen.detect_chips()[asic_id]
+
+    ring = read_telem(arc_chip, TAG_EVENT_RING_ADDR)
+    assert ring != 0, "Event ring address not published in telemetry"
+    header = [arc_chip.axi_read32(ring + 4 * i) for i in range(4)]
+    assert header == [
+        EVENT_RING_MAGIC,
+        EVENT_RING_VERSION,
+        EVENT_RING_ENTRY_SIZE,
+        EVENT_RING_NUM_ENTRIES,
+    ], f"Bad event ring header {[hex(v) for v in header]}"
+
+    def wptr():
+        return arc_chip.axi_read32(ring + EVENT_RING_WPTR)
+
+    def rptr():
+        return arc_chip.axi_read32(ring + EVENT_RING_RPTR)
+
+    def release():
+        arc_chip.axi_write32(ring + EVENT_RING_RPTR, wptr())
+
+    # Invalid event record requests are rejected without appending anything.
+    w0 = wptr()
+    for type_, repeat in (
+        (EVENT_TYPE_EVENTS_SUPPRESSED, 1),
+        (EVENT_TYPE_TEST, EVENT_RING_TEST_MAX_REPEAT + 1),
+    ):
+        status, _ = _event_record(arc_chip, type_, 0, repeat, 0, [0, 0, 0])
+        assert status == MSG_STATUS_EINVAL, (
+            f"type {type_:#x} repeat {repeat}: status {status}"
+        )
+    assert wptr() == w0, "Rejected event record request changed wptr"
+
+    # repeat 0 sends only the doorbell.
+    status, w = _event_record(arc_chip, EVENT_TYPE_TEST, 0, 0, 0, [0, 0, 0])
+    assert status == 0 and w == w0, f"repeat 0: status {status}, wptr {w} (was {w0})"
+
+    # Make room if a previous run left the ring full and nothing drains it.
+    n = 8
+    if wptr() - rptr() > EVENT_RING_NUM_ENTRIES - n:
+        release()
+
+    # Round trip: every field, in order, with data[2] counting up per record.
+    source, cause, marker, base = 0x0ABC, 0xC0FFEE, 0x5EED0000 | (w0 & 0xFFFF), 0x1000
+    w0 = wptr()
+    overflow0 = arc_chip.axi_read32(ring + EVENT_RING_OVERFLOW)
+    status, w = _event_record(
+        arc_chip, EVENT_TYPE_TEST, source, n, cause, [marker, n, base]
+    )
+    assert status == 0, f"Event record status {status}"
+    assert w == w0 + n, f"wptr {w}, expected {w0 + n}"
+    assert arc_chip.axi_read32(ring + EVENT_RING_OVERFLOW) == overflow0, (
+        "Records dropped"
+    )
+    last_ts = 0
+    for i in range(n):
+        e = _read_event(arc_chip, ring, w0 + i)
+        expected = {
+            "seq": w0 + i,
+            "type": EVENT_TYPE_TEST,
+            "source": source,
+            "cause": cause,
+            "data": [marker, n, base + i],
+        }
+        assert {k: e[k] for k in expected} == expected, f"Record {i}: {e}"
+        assert e["timestamp"] >= last_ts, f"Record {i}: timestamp went backwards"
+        last_ts = e["timestamp"]
+
+    # Overflow needs a read pointer nobody else moves; a KMD with event support drains
+    # the records above within milliseconds.
+    time.sleep(0.5)
+    if rptr() == wptr():
+        logger.info(
+            "Event ring is being drained by the host; skipping the overflow check"
+        )
+        return
+
+    release()
+    w0 = wptr()
+    overflow0 = arc_chip.axi_read32(ring + EVENT_RING_OVERFLOW)
+    total = EVENT_RING_NUM_ENTRIES + 1
+    status, w = _event_record(
+        arc_chip, EVENT_TYPE_TEST, source, total, cause, [marker, total, 0]
+    )
+    try:
+        assert status == 0, f"Overflow event record status {status}"
+        assert w == w0 + EVENT_RING_NUM_ENTRIES, f"wptr {w}, expected ring to fill"
+        dropped = arc_chip.axi_read32(ring + EVENT_RING_OVERFLOW) - overflow0
+        assert dropped == 1, f"overflow grew by {dropped}, expected 1"
+        for i in (0, EVENT_RING_NUM_ENTRIES - 1):
+            e = _read_event(arc_chip, ring, w0 + i)
+            assert e["data"][2] == i, f"Kept record {i} has data[2] {e['data'][2]}"
+    finally:
+        release()
 
 
 def test_dmc_msg(arc_chip_dut, asic_id):
