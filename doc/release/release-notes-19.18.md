@@ -12,6 +12,13 @@ Major enhancements with this release include:
 
 ## Blackhole
 
+### L2CPU
+
+- Firmware now owns the L2CPU clock (PLL4). It holds 200 MHz until an L2CPU is released from
+  reset, then runs 1750 MHz while the AICLK target is at least 1338 MHz and 1500 MHz otherwise.
+  L2CPUCLK is lowered before AICLK drops and raised after it climbs. Host software must no
+  longer write the L2CPU PLL; see the migration guide.
+
 ## Grendel
 
 <!-- Subsections can break down improvements by (area or board) -->
