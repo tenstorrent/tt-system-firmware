@@ -46,16 +46,20 @@ static const struct device *const arc_dma_dev = DEVICE_DT_GET_OR_NULL(DT_NODELAB
 #endif
 static const struct device *dma_noc = DEVICE_DT_GET(DT_NODELABEL(dma1));
 
-/* This is the default noc2axi instance we want to run the MRISC FW on */
-#define MRISC_FW_NOC2AXI_PORT 0
-
 /*
- * gddr0 runs its MRISC FW on noc2axi port 2 (NoC 0-11) instead of the default
- * port 0 (NoC 0-0); all other GDDR instances stay on the default port.
+ * noc2axi port used to load MRISC FW for each GDDR instance in the LEGACY layout.
+ * Maps to NoC 0 coordinates:
+ *   gddr0: port 0 (0-0),  gddr1: port 1 (0-10),
+ *   gddr2: port 1 (0-4),  gddr3: port 1 (0-7),
+ *   gddr4: port 0 (9-11), gddr5: port 0 (9-3),
+ *   gddr6: port 0 (9-8),  gddr7: port 0 (9-6)
  */
-uint8_t get_gddr_mrisc_noc2axi_port(uint8_t gddr_inst)
+static const uint8_t kMriscFwNoc2AxiPort[] = {0, 1, 1, 1, 0, 0, 0, 0};
+BUILD_ASSERT(ARRAY_SIZE(kMriscFwNoc2AxiPort) == NUM_GDDR);
+
+static uint8_t GetLegacyMriscNoc2AxiPort(uint8_t gddr_inst)
 {
-	return (gddr_inst == 0) ? 2 : MRISC_FW_NOC2AXI_PORT;
+	return kMriscFwNoc2AxiPort[gddr_inst];
 }
 
 #define MRISC_SETUP_TLB     13
@@ -72,6 +76,58 @@ uint8_t get_gddr_mrisc_noc2axi_port(uint8_t gddr_inst)
 LOG_MODULE_REGISTER(gddr, CONFIG_TT_APP_LOG_LEVEL);
 
 static const struct device *const fwtable_dev = DEVICE_DT_GET(DT_NODELABEL(fwtable));
+
+/*
+ * MRISC row within each translated GDDR slot for the HARVEST_UNIFORM layout, indexed
+ * [col][slot] as in GetGddrTranslatedSlot. The last slot at X=18 is the harvested GDDR, or GDDR 7
+ * if none is harvested, so the other slots are the same in both cases. With 0 or 1 GDDR harvested
+ * this puts at most one NOC 0 and one NOC 1 endpoint on each physical row and none on the
+ * Ethernet row. tt-metal's DRAM view must describe the same layout.
+ */
+static const uint8_t kUniformMriscRow[2][NUM_GDDR / 2] = {{2, 0, 2, 0}, {0, 2, 0, 2}};
+
+static bool UseUniformMriscPorts(void)
+{
+	FwTable_DramTable_MriscPortLayout layout =
+		tt_bh_fwtable_get_fw_table(fwtable_dev)->dram_table.mrisc_port_layout;
+
+	if (layout != FwTable_DramTable_MriscPortLayout_HARVEST_UNIFORM) {
+		if (layout != FwTable_DramTable_MriscPortLayout_LEGACY) {
+			LOG_WRN_ONCE("Unknown mrisc_port_layout %d, using LEGACY", layout);
+		}
+		return false;
+	}
+
+	if (!bh_chip_info_feature_noc_translation_en()) {
+		LOG_WRN_ONCE("HARVEST_UNIFORM MRISC ports need NOC translation");
+		return false;
+	}
+
+	uint8_t disabled = NUM_GDDR - POPCOUNT(tile_enable.gddr_enabled & BIT_MASK(NUM_GDDR));
+
+	if (disabled > 1) {
+		LOG_WRN_ONCE("HARVEST_UNIFORM MRISC ports allow 1 GDDR disabled, not %u", disabled);
+		return false;
+	}
+
+	return true;
+}
+
+uint8_t get_gddr_mrisc_noc2axi_port(uint8_t gddr_inst)
+{
+	if (!UseUniformMriscPorts()) {
+		return GetLegacyMriscNoc2AxiPort(gddr_inst);
+	}
+
+	uint8_t col, slot;
+
+	GetGddrTranslatedSlot(GetBadGddr(), gddr_inst, &col, &slot);
+
+	uint8_t row = kUniformMriscRow[col][slot];
+
+	/* Rows are in port order for GDDR 0-3 and reverse port order for GDDR 4-7. */
+	return (gddr_inst < NUM_GDDR / 2) ? row : NUM_MRISC_NOC2AXI_PORT - 1 - row;
+}
 
 static struct gddr_bist_info gddr_bist;
 static uint8_t gddr_telemetry_version_ok;
@@ -122,6 +178,51 @@ static uint32_t GetGddrSpeedFromCfg(uint8_t *fw_cfg_image)
 static void GetGddrMriscNocCoords(uint8_t gddr_inst, uint8_t noc_id, uint8_t *x, uint8_t *y)
 {
 	GetGddrNocCoords(gddr_inst, get_gddr_mrisc_noc2axi_port(gddr_inst), noc_id, x, y);
+}
+
+/* Whether these NOC 0 coordinates are the MRISC port of an enabled GDDR. Like
+ * TAG_GDDR_MRISC_NOC2AXI_PORT, this includes GDDR excluded by dram_mask.
+ */
+static bool IsGddrMriscNocCoords(uint8_t x, uint8_t y)
+{
+	for (uint8_t gddr_inst = 0; gddr_inst < NUM_GDDR; gddr_inst++) {
+		uint8_t mrisc_x, mrisc_y;
+
+		GetGddrMriscNocCoords(gddr_inst, 0, &mrisc_x, &mrisc_y);
+		if (IS_BIT_SET(tile_enable.gddr_enabled, gddr_inst) && x == mrisc_x &&
+		    y == mrisc_y) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+uint32_t get_gddr_mrisc_translated_rows(void)
+{
+	uint32_t packed = UINT32_MAX;
+
+	if (!IsNocTranslationEnabled()) {
+		return packed;
+	}
+
+	for (uint8_t slot = 0; slot < NUM_GDDR; slot++) {
+		uint8_t logical_x = GDDR_LOGICAL_X + slot / (NUM_GDDR / 2);
+		uint8_t logical_y =
+			GDDR_LOGICAL_Y + NUM_MRISC_NOC2AXI_PORT * (slot % (NUM_GDDR / 2));
+
+		for (uint8_t row = 0; row < NUM_MRISC_NOC2AXI_PORT; row++) {
+			uint8_t x, y;
+
+			NocLogicalToPhysical(logical_x, logical_y + row, &x, &y);
+			if (IsGddrMriscNocCoords(x, y)) {
+				packed &= ~(0xFU << (slot * 4));
+				packed |= (uint32_t)row << (slot * 4);
+			}
+		}
+	}
+
+	return packed;
 }
 
 static volatile void *SetupMriscL1Tlb(uint8_t gddr_inst)
@@ -509,7 +610,7 @@ static int InitMrisc(void)
 
 	wipe_l1();
 
-	/* Load MRISC (DRAM RISC) FW to all DRAMs in the middle NOC node */
+	/* Load MRISC (DRAM RISC) FW to all DRAMs, see get_gddr_mrisc_noc2axi_port(). */
 
 	for (uint8_t gddr_inst = 0; gddr_inst < NUM_GDDR; gddr_inst++) {
 		for (uint8_t noc2axi_port = 0; noc2axi_port < NUM_MRISC_NOC2AXI_PORT;
