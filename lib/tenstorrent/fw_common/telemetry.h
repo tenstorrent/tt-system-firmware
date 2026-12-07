@@ -82,8 +82,11 @@ typedef struct {
 	/** @brief Extended board ID. */
 	uint32_t extended_board_id: 1;
 
+	/** @brief Firmware-owned L2CPU clock. */
+	uint32_t l2cpu_clk_fw_owned: 1;
+
 	/** @brief Reserved for future use. */
-	uint32_t reserved: 29;
+	uint32_t reserved: 28;
 } telemetry_feature_flags_bits_0_t;
 
 /** @brief Packed 32-bit representation of @ref telemetry_feature_flags_bits_0_t. */
@@ -471,6 +474,8 @@ typedef union {
  *   kernel-throttler-at-AICLK-floor feature.
  * - bit 1 (`gddr_therm_trip`): firmware supports the GDDR thermal-trip action.
  * - bit 2 (`extended_board_id`): the board uses an extended board ID.
+ * - bit 3 (`l2cpu_clk_fw_owned`): firmware owns the L2CPU clock (PLL4); host
+ *   software must not write the L2CPU PLL.
  */
 #define TAG_FW_CAPABILITIES_0 78
 
@@ -483,6 +488,8 @@ typedef union {
  * - bit 1 (`gddr_therm_trip`): GDDR thermal-trip action is enabled.
  * - bit 2 (`extended_board_id`): the board uses an extended board ID; this is
  *   a board property and is not runtime-enabled.
+ * - bit 3 (`l2cpu_clk_fw_owned`): firmware owns the L2CPU clock (PLL4). Always
+ *   equal to the capability bit; not runtime-controllable.
  *
  * Runtime control:
  * - The host can enable or disable bit 0 with @ref TT_SMC_MSG_CHARACTERISATION
