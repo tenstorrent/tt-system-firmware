@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+# Zephyr DMA tests: run on the ARC HS DMA (dma0) in polling mode.
+name: tt-dma-test-arc-hs-polling
+append:
+  EXTRA_DTC_OVERLAY_FILE: tt_dma_test_arc_hs_polling.overlay
