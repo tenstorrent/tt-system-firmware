@@ -419,23 +419,23 @@ def test_ccfgovr_corrupt_empty_bank_resurrects_override(
     assert _read_tdp(asic_id) == tdp_baseline - 5
 
 
-def _check_kt_stop_freq_ignored(asic_id, value):
+def _check_kt_stop_freq_ignored(asic_id, value, tdp_baseline):
     assert _read_telem_raw(asic_id, TAG_KERNEL_THROTTLER) >> 16 == 0
 
 
-def _check_kt_enabled(asic_id, value):
+def _check_kt_enabled(asic_id, value, tdp_baseline):
     assert _read_telem_raw(asic_id, TAG_KERNEL_THROTTLER) & 1
 
 
-def _check_tdp_reported(asic_id, value):
-    # Telemetry reports the table value as is; the throttler clamps its
-    # copy to [50, 500] W
-    assert _read_tdp(asic_id) == value
+def _check_tdp_dropped(asic_id, value, tdp_baseline):
+    # The firmware drops a tdp_limit override outside [50, 500] W and keeps
+    # the cmfwcfg value
+    assert _read_tdp(asic_id) == tdp_baseline
 
 
 OUT_OF_RANGE = [
-    ("chip_limits.tdp_limit", 0, _check_tdp_reported),
-    ("chip_limits.tdp_limit", 0xFFFFFFFF, _check_tdp_reported),
+    ("chip_limits.tdp_limit", 0, _check_tdp_dropped),
+    ("chip_limits.tdp_limit", 0xFFFFFFFF, _check_tdp_dropped),
     ("chip_limits.max_tdp_limit", 0, None),
     ("chip_limits.max_tdp_limit", 0xFFFFFFFF, None),
     ("chip_limits.kernel_throttler_stop_nops_freq", 1, _check_kt_stop_freq_ignored),
@@ -453,7 +453,7 @@ OUT_OF_RANGE = [
 def _out_of_range_test(asic_id, board_name, path, value, check=None):
     """
     Write a value bh-mod would refuse straight to SPI, then check ARC boots
-    with it applied and bh-mod can clear it again
+    with it applied or dropped and bh-mod can clear it again
     """
     tdp_baseline = _read_tdp(asic_id)
     bank = _inject(asic_id, ccfgovr.encode_body({path: value}))
@@ -463,7 +463,7 @@ def _out_of_range_test(asic_id, board_name, path, value, check=None):
     assert status.bank == bank and status.has_overrides, str(status)
     assert set(ccfgovr.active_overrides(asic_id)) == {path}
     if check is not None:
-        check(asic_id, value)
+        check(asic_id, value, tdp_baseline)
 
     status = _write(asic_id, board_name, "res", "--all")
     assert not status.has_overrides, str(status)

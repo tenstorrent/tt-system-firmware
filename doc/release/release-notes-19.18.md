@@ -12,6 +12,15 @@ Major enhancements with this release include:
 
 ## Blackhole
 
+* ccfgovr: the firmware now decodes override banks as a full `FwTable` and
+  accepts any field in them. Which fields can be set is decided by bh-mod.
+  The firmware still ignores `fw_bundle_version`, and drops an override of
+  any numeric field outside its hard range, keeping the cmfwcfg value.
+  `tdp_limit` and `max_tdp_limit` are capped at 200 W, and an overridden
+  `tdp_limit` may not exceed `max_tdp_limit` when that is set. Previously an
+  out-of-range `tdp_limit` override was applied and clamped later by the
+  throttler.
+
 ## Grendel
 
 <!-- Subsections can break down improvements by (area or board) -->
