@@ -4,6 +4,7 @@ common:
     - dma
   extra_configs:
     - CONFIG_TT_MSGQUEUE=n
+    - CONFIG_DMA_SG_XFER_SIZE=4096
 tests:
   drivers.dma.scatter_gather.tt_mimir_smc:
     platform_allow:
@@ -13,49 +14,36 @@ tests:
       - tt_qsr1a1/tt_keraunos/smc
       - tt_qsr1a1/tt_mimir/smc
       - tt_qsr1a1/tt_quasar/smc
-    extra_args:
-      - "DTC_OVERLAY_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/scatter_gather/\
-         tt_grendel.overlay"
-      - "EXTRA_CONF_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/scatter_gather/\
-         tt_grendel.conf"
+    required_snippets:
+      - tt-dma-test-grendel
   drivers.dma.scatter_gather.tt_bh_noc:
     platform_allow:
       - tt_blackhole@p100a/tt_blackhole/smc
       - tt_blackhole@p150a/tt_blackhole/smc
       - tt_blackhole@p150b/tt_blackhole/smc
       - tt_blackhole@p300a/tt_blackhole/smc
+    required_snippets:
+      - tt-dma-test-bh-noc
+      - tt-dma-test-csm-256k
     extra_args:
-      - "DTC_OVERLAY_FILE=\
+      - "EXTRA_DTC_OVERLAY_FILE=\
          ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/scatter_gather/\
-         tt_bh_noc.overlay"
-      - "EXTRA_CONF_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/scatter_gather/\
-         tt_bh_noc.conf"
+         tt_bh_noc_align.overlay"
   drivers.dma.scatter_gather.arc_hs.interrupts:
     platform_allow:
       - tt_blackhole@p100a/tt_blackhole/smc
       - tt_blackhole@p150a/tt_blackhole/smc
       - tt_blackhole@p150b/tt_blackhole/smc
       - tt_blackhole@p300a/tt_blackhole/smc
-    extra_args:
-      - "DTC_OVERLAY_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/scatter_gather/\
-         arc_hs.overlay"
-      - "EXTRA_CONF_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/scatter_gather/\
-         arc_hs.conf"
+    required_snippets:
+      - tt-dma-test-arc-hs
+      - tt-dma-test-csm-256k
   drivers.dma.scatter_gather.arc_hs.polling:
     platform_allow:
       - tt_blackhole@p100a/tt_blackhole/smc
       - tt_blackhole@p150a/tt_blackhole/smc
       - tt_blackhole@p150b/tt_blackhole/smc
       - tt_blackhole@p300a/tt_blackhole/smc
-    extra_args:
-      - "DTC_OVERLAY_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/scatter_gather/\
-         arc_hs_polling.overlay"
-      - "EXTRA_CONF_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/scatter_gather/\
-         arc_hs.conf"
+    required_snippets:
+      - tt-dma-test-arc-hs-polling
+      - tt-dma-test-csm-256k

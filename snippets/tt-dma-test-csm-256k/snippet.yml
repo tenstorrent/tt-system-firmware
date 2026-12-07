@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+# Zephyr DMA tests: grow CSM to 256KB for tests with large buffers.
+name: tt-dma-test-csm-256k
+append:
+  EXTRA_DTC_OVERLAY_FILE: tt_dma_test_csm_256k.overlay
