@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+import mmap
 import os
 import subprocess
 import re
@@ -900,6 +901,95 @@ def test_pcie_fw_load_time(arc_chip_dut, asic_id):
     This test needs to be run after production reset.
     """
     assert pcie_fw_load_time_test(asic_id), "PCIe firmware load time test failed"
+
+
+# MSI capability (PCI config space)
+PCI_CAPABILITY_LIST = 0x34
+PCI_CAP_ID_MSI = 0x05
+PCI_MSI_FLAGS = 0x02
+PCI_MSI_FLAGS_QMASK = 0x000E  # Multiple Message Capable, log2 of the vector count
+PCI_MSI_FLAGS_QSIZE = 0x0070  # Multiple Message Enable, log2 of the enabled count
+EXPECTED_MSI_VECTORS = 2
+
+# HDMA channel 0 QOS registers, in BAR2. Channel 0's PF_DEPTH applies to all channels.
+HDMA_WRCH0_QOS = 0x03C
+HDMA_RDCH0_QOS = 0x13C
+HDMA_QOS_PF_DEPTH_SHIFT = 16
+HDMA_QOS_PF_DEPTH_MASK = 0x3FF
+EXPECTED_HDMA_PF_DEPTH = 7
+
+
+def _pci_sysfs_dir(asic_id):
+    return Path(f"/sys/class/tenstorrent/tenstorrent!{asic_id}/device").resolve()
+
+
+def read_msi_vector_counts(asic_id):
+    """
+    Returns (capable, enabled) MSI vector counts from the device's config space.
+    Reading past the first 64 bytes of config space through sysfs needs root.
+    """
+    config = (_pci_sysfs_dir(asic_id) / "config").read_bytes()
+    assert len(config) >= 256, "Config space truncated; run as root"
+
+    ptr = config[PCI_CAPABILITY_LIST] & ~0x3
+    while ptr:
+        if config[ptr] == PCI_CAP_ID_MSI:
+            flags = int.from_bytes(
+                config[ptr + PCI_MSI_FLAGS : ptr + PCI_MSI_FLAGS + 2], "little"
+            )
+            capable = 1 << ((flags & PCI_MSI_FLAGS_QMASK) >> 1)
+            enabled = 1 << ((flags & PCI_MSI_FLAGS_QSIZE) >> 4)
+            return capable, enabled
+        ptr = config[ptr + 1] & ~0x3
+
+    raise AssertionError("MSI capability not found")
+
+
+def read_hdma_pf_depths(asic_id):
+    """
+    Returns (write, read) HDMA PF_DEPTH from channel 0's QOS registers, read through BAR2.
+    """
+    with open(_pci_sysfs_dir(asic_id) / "resource2", "rb") as f:
+        with mmap.mmap(f.fileno(), 0x1000, prot=mmap.PROT_READ) as bar2:
+            # Read as 32-bit words: MMIO needs full-width accesses
+            regs = memoryview(bar2).cast("I")
+            try:
+                qos = [regs[off // 4] for off in (HDMA_WRCH0_QOS, HDMA_RDCH0_QOS)]
+            finally:
+                regs.release()
+
+    return tuple((q >> HDMA_QOS_PF_DEPTH_SHIFT) & HDMA_QOS_PF_DEPTH_MASK for q in qos)
+
+
+def check_pcie_msi_and_hdma(asic_id):
+    capable, enabled = read_msi_vector_counts(asic_id)
+    logger.info(f"MSI vectors: {enabled} enabled of {capable} capable")
+    assert capable == EXPECTED_MSI_VECTORS, (
+        f"MSI vectors capable: {capable}, expected {EXPECTED_MSI_VECTORS}"
+    )
+    assert enabled <= capable, f"MSI vectors enabled {enabled} > capable {capable}"
+
+    wr_depth, rd_depth = read_hdma_pf_depths(asic_id)
+    logger.info(f"HDMA PF_DEPTH: write {wr_depth}, read {rd_depth}")
+    assert (wr_depth, rd_depth) == (EXPECTED_HDMA_PF_DEPTH, EXPECTED_HDMA_PF_DEPTH), (
+        f"HDMA PF_DEPTH write {wr_depth}, read {rd_depth}; "
+        f"expected {EXPECTED_HDMA_PF_DEPTH}"
+    )
+
+
+def test_pcie_msi_and_hdma(arc_chip_dut, asic_id):
+    """
+    Checks that PCIe init advertises 2 MSI vectors and sets HDMA PF_DEPTH to 7
+    """
+    check_pcie_msi_and_hdma(asic_id)
+
+
+def test_pcie_msi_and_hdma_after_reset(arc_chip_dut, asic_id):
+    """
+    Checks that the MSI vector count and HDMA PF_DEPTH are set again after tt-smi -r
+    """
+    assert smi_reset_test(asic_id), "'tt-smi -r' failed"
+    check_pcie_msi_and_hdma(asic_id)
 
 
 def test_fw_bundle_version(arc_chip_dut, asic_id):
