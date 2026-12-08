@@ -54,9 +54,9 @@ blobs:
     description: "Ethernet FW parameters"
     doc-url: https://tenstorrent.com
   - path: tt_blackhole_libpciesd.a
-    sha256: 45ffbd9969f156dc168c8bacdad759081528569ee07d239b590fc724d6c9e184
+    sha256: f2d9b022c66e0a90ed0b0ab6847edbde759ee1966ef77c16cbe3705b78b40cfa
     type: lib
-    version: '0.3'
+    version: '0.4'
     license-path: zephyr/blobs/license.txt
     url: "https://github.com/tenstorrent/tt-system-firmware/\
           raw/refs/heads/main/zephyr/blobs/tt_blackhole_libpciesd.a"
