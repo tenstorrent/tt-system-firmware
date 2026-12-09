@@ -1,0 +1,18 @@
+identifier: tt_qsr1a1@slt/stm32u375xx
+name: Tenstorrent Quasar 1 A1 SLT DMC
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+  - gnuarmemb
+ram: 256
+flash: 1024
+supported:
+  - gpio
+  - i2c
+  - i3c
+  - spi
+  - uart
+  - usb_device
+  - watchdog
+vendor: tenstorrent
