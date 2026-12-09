@@ -1,0 +1,109 @@
+/*
+ * Copyright (c) 2026 Tenstorrent AI ULC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * QSR1.A1 Device Management Controller (DMC).
+ *
+ * Every QSR1.A1 revision uses an STM32U375 as its DMC, but not the same package:
+ *   cmb: STM32U375VEI6 (UFBGA100, 512 KB flash)
+ *   slt: STM32U375RGT6 (LQFP64, 1 MB flash)
+ * This file holds what the revisions share and describes the smaller part. Each revision overlay
+ * (tt_qsr1a1_stm32u375xx_<revision>.overlay) includes its package's pinctrl, assigns every pin and
+ * describes the devices on that board. No pin is assigned here.
+ */
+
+/dts-v1/;
+
+#include <st/u3/stm32u375Xe.dtsi>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	model = "Tenstorrent QSR1.A1 DMC";
+	compatible = "tenstorrent,qsr1a1-dmc";
+
+	chosen {
+		zephyr,console = &uart4;
+		zephyr,shell-uart = &uart4;
+		zephyr,flash = &flash0;
+		zephyr,sram = &sram0;
+	};
+};
+
+/*
+ * Only clocks that are on the board may be enabled: Zephyr's STM32 clock init waits for every
+ * enabled oscillator to report ready, with no timeout, so a missing one hangs boot before the
+ * console comes up (MK BU bring-up, commit 4df8e12d).
+ *
+ * Neither revision populates an LSE crystal; SLT uses PC14 and PC15 as GPIOs. Both have a 27 MHz
+ * HSE crystal (ABM11-27.000MHZ), but MSI PLL mode only locks to LSE or to a 16 or 32 MHz HSE, so
+ * it cannot calibrate MSIS: SYSCLK runs MSIS at 96 MHz on its factory trim, as on MK BU, and HSE
+ * stays off until something needs it.
+ */
+&clk_lse {
+	status = "disabled";
+};
+
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(27)>;
+};
+
+&clk_hsi {
+	status = "okay";
+};
+
+&clk_hsi48 {
+	status = "okay";
+};
+
+&clk_msik {
+	status = "okay";
+};
+
+&clk_msis {
+	status = "okay";
+	msi-range = <0>; /* 96 MHz */
+};
+
+&clk_lsi {
+	status = "okay";
+};
+
+&rcc {
+	clocks = <&clk_msis>;
+	clock-frequency = <DT_FREQ_M(96)>;
+	ahb-prescaler = <1>;
+	apb1-prescaler = <1>;
+	apb2-prescaler = <1>;
+	apb3-prescaler = <1>;
+};
+
+&rng {
+	clocks = <&rcc STM32_CLOCK(AHB2, 18)>,
+		 <&rcc STM32_SRC_MSIK RNG_SEL(1)>;
+	status = "okay";
+};
+
+&iwdg {
+	status = "okay";
+};
+
+&wwdg {
+	status = "okay";
+};
+
+&uart4 {
+	current-speed = <115200>;
+};
+
+&i3c1 {
+	i3c-scl-hz = <1000000>;
+	i2c-scl-hz = <400000>;
+};
+
+&i3c2 {
+	i3c-scl-hz = <1000000>;
+	i2c-scl-hz = <400000>;
+};
