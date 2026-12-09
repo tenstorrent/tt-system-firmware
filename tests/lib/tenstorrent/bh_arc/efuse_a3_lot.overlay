@@ -1,0 +1,4 @@
+/* Lot "T3U657" is in the incorrectly fused A3 lot list; the substrate fuse (word 61) still reads A1. */
+&efuse {
+	func-dwords = <51 0x36553354>, <52 0x00003735>, <61 0x31410000>;
+};
