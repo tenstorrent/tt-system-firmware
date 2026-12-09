@@ -3,3 +3,7 @@ tests:
     platform_allow: native_sim
     extra_args: DTC_OVERLAY_FILE=app.overlay
     tags: bh_arc
+  lib.tenstorrent.bh_arc.a3_lot:
+    platform_allow: native_sim
+    extra_args: DTC_OVERLAY_FILE="app.overlay;efuse_a3_lot.overlay"
+    tags: bh_arc

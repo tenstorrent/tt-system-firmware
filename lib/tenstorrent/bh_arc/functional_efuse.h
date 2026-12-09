@@ -14,6 +14,13 @@
 #define FUSE_ASIC_ID_OLD_END_BIT                      1071
 #define FUSE_ASIC_ID_LOW_START_BIT                    1600
 #define FUSE_ASIC_ID_LOW_END_BIT                      1631
+/* Lot ID (Test ID region), 72 bits: words 0x33, 0x34 and bits [7:0] of word 0x35 */
+#define FUSE_LOT_ID_0_START_BIT                       1632
+#define FUSE_LOT_ID_0_END_BIT                         1663
+#define FUSE_LOT_ID_1_START_BIT                       1664
+#define FUSE_LOT_ID_1_END_BIT                         1695
+#define FUSE_LOT_ID_2_START_BIT                       1696
+#define FUSE_LOT_ID_2_END_BIT                         1703
 /* Functional efuse word 0x3D. Fused as the FT test program revision, used for substrate version */
 #define FUSE_SUBSTRATE_VERSION_START_BIT              1952
 #define FUSE_SUBSTRATE_VERSION_END_BIT                1983
