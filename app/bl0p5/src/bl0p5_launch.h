@@ -23,8 +23,10 @@ struct bl0p5_regs {
 	uintptr_t staging_area;
 	/** SMC reset vector 0, which holds the entry point of the image that is jumped to. */
 	uintptr_t reset_vector;
-	/** Polls allowed for each host wait (staging, then validation), before giving up. */
-	uint32_t max_polls;
+	/** Polls allowed for the validation wait before giving up. 0 means wait forever. The
+	 * staging wait has no limit.
+	 */
+	uint32_t validation_max_polls;
 	/** Called between register polls while waiting for the host. */
 	void (*pause)(void);
 	/** Transfers control to the image at @p entry_point. Normally does not return. */
@@ -34,15 +36,16 @@ struct bl0p5_regs {
 /**
  * @brief Run the BL0.5 handshake, copy the SMC BL1 image out of the bundle, and jump to it.
  *
- * Returns only if the handoff does not happen. Each host wait (staging, then validation) polls at
- * most regs->max_polls times. If the host does not finish in time, the launcher returns
- * -ETIMEDOUT without copying or jumping. It also returns 0 if @c jump returns, which the hardware
- * never does.
+ * Returns only if the handoff does not happen. The staging wait has no timeout, since it depends
+ * on the host loading KMD. The validation wait polls at most regs->validation_max_polls times
+ * (0 means no limit). If validation does not finish in time, the launcher returns -ETIMEDOUT
+ * without copying or jumping. It also returns 0 if @c jump returns, which the hardware never
+ * does.
  *
  * @param regs Addresses and hooks to use. Must not be NULL.
  * @retval 0 The jump returned.
  * @retval -ENOENT No SMC BL1 image at TOC index 0 in the staged bundle.
- * @retval -ETIMEDOUT The host did not stage or did not validate within regs->max_polls polls.
+ * @retval -ETIMEDOUT Validation did not finish within regs->validation_max_polls polls.
  */
 int bl0p5_launch(const struct bl0p5_regs *regs);
 

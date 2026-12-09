@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+config BL0P5_VALIDATION_TIMEOUT_MS
+	int "Timeout for BUN2 validation, in milliseconds (0 = wait forever)"
+	default 30000
+	range 0 400000
+	help
+	  How long BL0.5 waits for the staged bundle to be validated before giving up.
+	  Set to 0 to wait forever, which is useful when stepping through validation under a
+	  debugger or on a slow emulator. The wait for the host to stage the bundle never
+	  times out.
+
+source "Kconfig.zephyr"
