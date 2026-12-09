@@ -1,0 +1,54 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+# Pre-computes the Blackhole build graph for every commit pushed to a branch hardware-smoke.yml targets, so
+# that PR runs of hardware-smoke.yml (detect-changes) can restore it instead of
+# configuring the base themselves. PRs can only restore caches created on their
+# base branch, which is why this runs on push rather than inside the PR.
+name: BH Graph Cache
+
+on:
+  push:
+    branches:
+      - main
+      - v*-branch
+      - collab*
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  bh-graph:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tt-system-firmware
+
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: bh-base
+          key: bh-base-${{ github.sha }}-${{ hashFiles('tt-system-firmware/scripts/ci/bh_affected.py') }}
+
+      - uses: ./tt-system-firmware/.github/workflows/prepare-zephyr
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          app-path: tt-system-firmware
+          # Configure-only job: BH images need the arm (DMC) and arc (SMC)
+          # toolchains, and nothing is compiled or flashed. ccache stays on:
+          # CMake's compiler probes still hit it, which saves over a minute.
+          toolchains: arm-zephyr-eabi:arc-zephyr-elf
+          install-rust: 'false'
+          fetch-blobs: 'false'
+
+      # The cache is saved by actions/cache at the end of the job on a miss.
+      - name: Configure BH build graph
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: tt-system-firmware
+        run: python3 scripts/ci/bh_affected.py --configure

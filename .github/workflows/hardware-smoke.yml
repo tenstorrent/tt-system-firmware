@@ -41,24 +41,192 @@ jobs:
           echo "matrix-config-wh=$(jq -c '.wh | map(select(.supports_smoke == true))' .github/ci_boards.json)" | tee -a $GITHUB_OUTPUT
 
   detect-changes:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
+      contents: read
       pull-requests: read
     outputs:
-      wh-blob-changed: ${{ steps.changes.outputs.wh-blob }}
+      # Fail safe: if a detection step failed, run the WH blob check anyway.
+      wh-blob-changed: ${{ steps.changes.outputs.wh-blob || steps.wh-merge.outputs.changed || steps.changes.outcome == 'failure' || steps.wh-merge.outcome == 'failure' || steps.checkout.outcome == 'failure' }}
+      bh-affected: ${{ steps.result.outputs.affected }}
+    env:
+      # A merge group's diff covers everything queued ahead of it, so a group
+      # that contains an affecting change still runs the BH tests.
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
     steps:
       - uses: dorny/paths-filter@v4
         id: changes
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
         with:
           filters: |
             wh-blob:
               - 'zephyr/blobs/fw_pack-wormhole.tar.gz'
 
+      # Fail safe: only pull requests and merge groups are analysed. Pushes,
+      # manual runs and PRs labelled bh-tests always run the BH hardware tests.
+      - id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          FORCE: ${{ contains(github.event.pull_request.labels.*.name, 'bh-tests') }}
+        run: |
+          if { [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "merge_group" ]; } && [ "$FORCE" != "true" ]; then
+            echo "analyze=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "analyze=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Every step below that can fail is continue-on-error, so that the result
+      # step always runs and a failure here means "run BH" rather than a skipped
+      # BH matrix (which would turn the gate red instead of failing safe).
+      - id: checkout
+        uses: actions/checkout@v4
+        if: steps.gate.outputs.analyze == 'true'
+        continue-on-error: true
+        with:
+          path: tt-system-firmware
+          fetch-depth: 0
+          # No ref: check out what GitHub builds (the PR's merge commit, or the
+          # merge group commit). A PR branch cut before bh_affected.py existed
+          # lacks the script, but its merge commit has it.
+
+      # Decide from file names alone when possible: docs-only changes skip BH,
+      # and west.yml / test harness / CI changes run BH, without any Zephyr
+      # setup. Only the remaining changes need the build-graph analysis.
+      # The WH blob filter above only handles pull requests; do the same for
+      # merge groups from the group's base and head.
+      # A merge group has no PR labels of its own, so look up the labels of the
+      # PRs it contains: the queue head ref names the last one, and the earlier
+      # ones appear as (#N) / "pull request #N" in the commit subjects. Any
+      # lookup failure runs BH (see the result step).
+      - id: labels
+        if: github.event_name == 'merge_group' && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        working-directory: tt-system-firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          set -eo pipefail
+          prs=$( { git log --format=%s "$BASE_SHA..$HEAD_SHA" | grep -o '#[0-9]\+' | tr -d '#' || true
+                   echo "$QUEUE_REF" | grep -o 'pr-[0-9]\+' | cut -d- -f2 || true; } | sort -un)
+          echo "PRs in the merge group: $prs"
+          [ -n "$prs" ]
+          force=false
+          for n in $prs; do
+            labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$n/labels" --jq '.[].name')
+            if echo "$labels" | grep -qx 'bh-tests'; then
+              echo "PR #$n is labelled bh-tests"
+              force=true
+            fi
+          done
+          echo "force=$force" >> "$GITHUB_OUTPUT"
+
+      - id: wh-merge
+        if: github.event_name == 'merge_group' && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        working-directory: tt-system-firmware
+        run: |
+          if git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -qx 'zephyr/blobs/fw_pack-wormhole.tar.gz'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The graph must describe the commit the PR forked from: `check` diffs
+      # base...head (from the merge base), while the base branch's tip may have
+      # advanced, added or removed files since.
+      - id: merge-base
+        if: steps.gate.outputs.analyze == 'true' && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        working-directory: tt-system-firmware
+        run: echo "sha=$(git merge-base "$BASE_SHA" "$HEAD_SHA")" >> "$GITHUB_OUTPUT"
+
+      - id: quick
+        if: steps.gate.outputs.analyze == 'true' && steps.checkout.outcome == 'success'
+        continue-on-error: true
+        run: |
+          cd tt-system-firmware
+          python3 scripts/ci/bh_affected.py --quick | tee -a "$GITHUB_OUTPUT"
+
+      - id: prepare
+        uses: ./tt-system-firmware/.github/workflows/prepare-zephyr
+        if: steps.quick.outputs.decision == 'unknown'
+        continue-on-error: true
+        with:
+          app-path: tt-system-firmware
+          # Configure-only job: BH images need the arm (DMC) and arc (SMC)
+          # toolchains, and nothing is compiled or flashed. ccache stays on:
+          # CMake's compiler probes still hit it, which saves over a minute.
+          toolchains: arm-zephyr-eabi:arc-zephyr-elf
+          install-rust: 'false'
+          fetch-blobs: 'false'
+
+      # The base build graph is produced by bh-graph-cache.yml on every push to
+      # main (PRs can only restore caches from their base branch, not from
+      # other PRs). Without a hit it is configured here, which is much slower.
+      - id: base-cache
+        if: steps.quick.outputs.decision == 'unknown'
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: bh-base
+          key: bh-base-${{ steps.merge-base.outputs.sha }}-${{ hashFiles('tt-system-firmware/scripts/ci/bh_affected.py') }}
+
+      - id: analyze
+        if: steps.quick.outputs.decision == 'unknown'
+        continue-on-error: true
+        shell: bash
+        env:
+          MERGE_BASE: ${{ steps.merge-base.outputs.sha }}
+        run: |
+          set -eo pipefail
+          # An empty merge base (the step failed) must fail this step, which
+          # makes the result run BH.
+          [ -n "$MERGE_BASE" ]
+          # Run the head's copy of the script: it checks out the merge base
+          # itself when the graph is not cached, and that may predate it.
+          cp tt-system-firmware/scripts/ci/bh_affected.py "$RUNNER_TEMP/bh_affected.py"
+          cd tt-system-firmware
+          python3 "$RUNNER_TEMP/bh_affected.py" | tee -a "$GITHUB_OUTPUT"
+
+      # Any failure to analyse (configure error, script error) runs BH tests.
+      - id: result
+        if: always()
+        env:
+          ANALYZE: ${{ steps.gate.outputs.analyze }}
+          EVENT: ${{ github.event_name }}
+          LABELS_OUTCOME: ${{ steps.labels.outcome }}
+          FORCE_QUEUE: ${{ steps.labels.outputs.force }}
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          QUICK_OUTCOME: ${{ steps.quick.outcome }}
+          QUICK: ${{ steps.quick.outputs.decision }}
+          PREPARE: ${{ steps.prepare.outcome }}
+          OUTCOME: ${{ steps.analyze.outcome }}
+          AFFECTED: ${{ steps.analyze.outputs.affected }}
+        run: |
+          if [ "$ANALYZE" != "true" ]; then
+            result=true
+          elif [ "$EVENT" = "merge_group" ] && { [ "$LABELS_OUTCOME" != "success" ] || [ "$FORCE_QUEUE" = "true" ]; }; then
+            # bh-tests on any PR in the group, or no way to tell: run BH.
+            result=true
+          elif [ "$CHECKOUT" != "success" ] || [ "$QUICK_OUTCOME" != "success" ]; then
+            result=true
+          elif [ "$QUICK" = "false" ]; then
+            result=false
+          elif [ "$QUICK" = "unknown" ] && [ "$PREPARE" = "success" ] && [ "$OUTCOME" = "success" ] && [ "$AFFECTED" = "false" ]; then
+            result=false
+          else
+            result=true
+          fi
+          echo "affected=$result" >> "$GITHUB_OUTPUT"
+          echo "bh-affected=$result (analyze=$ANALYZE checkout=$CHECKOUT quick=$QUICK prepare=$PREPARE analyze-outcome=$OUTCOME)"
+
   hardware-smoke-test:
     name: BH Hardware Smoke Test on ${{ matrix.config.board }}
-    if: github.event_name != 'schedule'
-    needs: [gen-config]
+    if: github.event_name != 'schedule' && needs.detect-changes.outputs.bh-affected == 'true'
+    needs: [gen-config, detect-changes]
     env:
       ASIC_ID: 0
     strategy:
@@ -153,8 +321,8 @@ jobs:
 
   smoke-e2e-test:
     name: BH Smoke E2E Test on ${{ matrix.config.board }}
-    if: github.event_name != 'schedule'
-    needs: [gen-config]
+    if: github.event_name != 'schedule' && needs.detect-changes.outputs.bh-affected == 'true'
+    needs: [gen-config, detect-changes]
     strategy:
       fail-fast: false
       matrix:
@@ -299,3 +467,34 @@ jobs:
             tt-zephyr-platforms/wh_e2e_results.xml
             tt-zephyr-platforms/**/*.log
             tt-zephyr-platforms/**/pytest_cache/
+
+  # Single required status check for Blackhole hardware tests. Matrix jobs
+  # skipped with a job-level `if:` report under their unexpanded names, so
+  # per-board checks cannot be required. This job always runs and passes when
+  # the BH jobs either succeeded or were legitimately skipped.
+  bh-gate:
+    name: BH Hardware Gate
+    if: ${{ always() }}
+    needs: [gen-config, detect-changes, hardware-smoke-test, smoke-e2e-test]
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          AFFECTED: ${{ needs.detect-changes.outputs.bh-affected }}
+          EVENT: ${{ github.event_name }}
+          HW: ${{ needs.hardware-smoke-test.result }}
+          E2E: ${{ needs.smoke-e2e-test.result }}
+        run: |
+          echo "needs results: $RESULTS (affected=$AFFECTED hw=$HW e2e=$E2E)"
+          # If BH was judged affected, the hardware jobs must actually have run:
+          # an empty board matrix skips them and must not pass as "no BH change".
+          if [ "$AFFECTED" = "true" ] && [ "$EVENT" != "schedule" ] \
+             && { [ "$HW" != "success" ] || [ "$E2E" != "success" ]; }; then
+            echo "BH was affected but the hardware jobs did not both succeed"
+            exit 1
+          fi
+          # gen-config is a prerequisite of both matrix jobs: if it fails they
+          # are skipped, which must not look like "no BH change".
+          case " $RESULTS " in
+            *" failure "*|*" cancelled "*) echo "BH checks failed"; exit 1 ;;
+          esac

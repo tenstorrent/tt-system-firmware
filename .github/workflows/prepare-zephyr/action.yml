@@ -8,6 +8,20 @@ inputs:
   app-path:
     description: 'Path to the Zephyr application to build'
     required: true
+  # The inputs below default to the full environment. Jobs that only configure
+  # (CMake, Kconfig, devicetree) without compiling can turn parts off to save time.
+  toolchains:
+    description: 'Colon-separated Zephyr SDK toolchains to install'
+    required: false
+    default: 'arm-zephyr-eabi:riscv64-zephyr-elf:x86_64-zephyr-elf:arc-zephyr-elf'
+  install-rust:
+    description: 'Install the Rust toolchain'
+    required: false
+    default: 'true'
+  fetch-blobs:
+    description: 'Fetch and verify the tt-system-firmware binary blobs'
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -38,6 +52,7 @@ runs:
         fi
 
     - name: Install Rust
+      if: inputs.install-rust == 'true'
       uses: actions-rust-lang/setup-rust-toolchain@v1
       with:
         rustflags: '-A warnings'
@@ -77,9 +92,10 @@ runs:
       uses: zephyrproject-rtos/action-zephyr-setup@v1
       with:
         app-path: ${{ inputs.app-path }}
-        toolchains: arm-zephyr-eabi:riscv64-zephyr-elf:x86_64-zephyr-elf:arc-zephyr-elf
+        toolchains: ${{ inputs.toolchains }}
 
     - name: Verify binary blobs
+      if: inputs.fetch-blobs == 'true'
       shell: bash
       run: |
         # verify blobs (for tt-system-firmware only - we do not depend on other blobs)
