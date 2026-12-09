@@ -16,8 +16,8 @@
 /* SMC_CPU_SMC_CPU_CTRL_RESET_VECTOR_0 local address */
 #define SMC_RESET_VECTOR0_ADDR 0xC0010000UL
 
-/* Each host wait polls every 100 us, so this allows about 30 seconds per wait. */
-#define BUNDLE_WAIT_MAX_POLLS (300000U)
+/* The validation wait polls every 100 us. 0 means wait forever (see Kconfig). */
+#define VALIDATION_MAX_POLLS (CONFIG_BL0P5_VALIDATION_TIMEOUT_MS * 10U)
 
 static void bl0p5_pause(void)
 {
@@ -29,7 +29,7 @@ static const struct bl0p5_regs board_regs = {
 	.bundle_validation = BUNDLE_VALIDATION_ADDR,
 	.staging_area = TT_BUN2_STAGING_AREA_ADDR,
 	.reset_vector = SMC_RESET_VECTOR0_ADDR,
-	.max_polls = BUNDLE_WAIT_MAX_POLLS,
+	.validation_max_polls = VALIDATION_MAX_POLLS,
 	.pause = bl0p5_pause,
 	.jump = gr_smc_jump_to,
 };
