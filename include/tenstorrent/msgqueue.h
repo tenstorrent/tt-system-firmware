@@ -599,6 +599,51 @@ enum gddr_reset_err {
 	GDDR_RESET_ERR_POWERDOWN = 6,
 };
 
+/** @brief Sub-commands of @ref gddr_ca_eye_scan_rqst */
+enum gddr_ca_eye_scan_op {
+	/** @brief Start a scan; returns once the MRISC has been signalled */
+	GDDR_CA_EYE_SCAN_START = 0,
+	/** @brief Report whether the scan has finished and its status */
+	GDDR_CA_EYE_SCAN_POLL = 1,
+};
+
+/** @brief Confirmation word required by GDDR_CA_EYE_SCAN_START */
+#define GDDR_CA_EYE_SCAN_CONFIRM 0xDE57401CU
+
+/** @brief Host request to run the destructive GDDR CA eye scan
+ * @details Messages of this type are processed by gddr_ca_eye_scan_handler, which is only
+ *          registered when @ref CONFIG_TT_BH_ARC_GDDR_CA_EYE_SCAN is enabled. The scan
+ *          OVERWRITES DRAM and re-initializes the GDDR controller after every failing point,
+ *          so it must only be run on an idle card and the card must be reset afterwards.
+ *          START returns immediately; the host polls with POLL and then reads the results
+ *          (ca_eye_scan_t, bh-mrisc ca_eye_scan.h) from the MRISC L1 at 0x6100 itself.
+ *          Needs the bh_gddr_init_ca_eye MRISC variant.
+ *
+ * Response data[1] on failure is a negative errno; on success of POLL data[1] is 1 while the
+ * scan is running and 0 once finished, and data[2] is the MRISC ca_eye_status_e.
+ */
+struct gddr_ca_eye_scan_rqst {
+	/** @brief The command code corresponding to @ref TT_SMC_MSG_GDDR_CA_EYE_SCAN */
+	uint8_t command_code;
+
+	/** @brief One of @ref gddr_ca_eye_scan_op */
+	uint8_t op;
+
+	/** @brief GDDR controller instance (0-7) */
+	uint8_t gddr_inst;
+
+	/** @brief START only: channels to scan (bit 0 = CH A, bit 1 = CH B; 0 = MRISC default) */
+	uint8_t ch_mask;
+
+	/** @brief START only: must equal @ref GDDR_CA_EYE_SCAN_CONFIRM */
+	uint32_t confirm;
+
+	/** @brief START only: MRISC scan args mode, step, fine_step, trials, addr_bits and
+	 * max_offset (0 selects the MRISC default for each)
+	 */
+	uint32_t args[6];
+};
+
 /** @brief Host request to reset and reinitialize one or more ETH tiles
  *
  * The handler performs the appropriate sequencing to reset and (optionally)
@@ -1130,6 +1175,9 @@ union request {
 
 	/** @brief A GDDR reset request */
 	struct gddr_reset_rqst gddr_reset;
+
+	/** @brief A destructive GDDR CA eye scan request */
+	struct gddr_ca_eye_scan_rqst gddr_ca_eye_scan;
 
 	/** @brief An ETH tile reset request */
 	struct eth_tile_reset_rqst eth_tile_reset;
