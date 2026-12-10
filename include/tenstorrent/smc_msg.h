@@ -147,6 +147,11 @@ enum tt_smc_msg {
 	/** @brief @ref gddr_reset_rqst "Toggle GDDR reset request" */
 	TT_SMC_MSG_TOGGLE_GDDR_RESET = 0xB6,
 
+	/** @brief @ref gddr_ca_eye_scan_rqst "Destructive GDDR CA eye scan request"
+	 * @details Only registered when @ref CONFIG_TT_BH_ARC_GDDR_CA_EYE_SCAN is enabled.
+	 */
+	TT_SMC_MSG_GDDR_CA_EYE_SCAN = 0xB7,
+
 	/** @brief @ref set_last_serial_rqst "Set message queue serial number request" */
 	TT_SMC_MSG_SET_LAST_SERIAL = 0xBE,
 

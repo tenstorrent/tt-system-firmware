@@ -65,6 +65,20 @@ config TT_BH_ARC_GDDR_CA_LATCH
 	  in the devicetree. Requires MRISC FW with params table v7 or newer
 	  (v8+ for driver strength); older MRISC FW ignores the extra fields.
 
+config TT_BH_ARC_GDDR_CA_EYE_SCAN
+	bool "Enable the destructive GDDR CA eye scan message (TT_SMC_MSG_GDDR_CA_EYE_SCAN)"
+	default n
+	help
+	  Register the host message that starts and polls the MRISC CA eye scan
+	  (MSG_TYPE_CA_EYE_SCAN). The scan moves the CA phase and DRAM VREFC
+	  away from the trained point and checks each point with the memtest
+	  core. It is DESTRUCTIVE: DRAM contents are overwritten and the
+	  controller/PHY is re-initialized after every failing point, so the
+	  card must be idle and must be reset afterwards. Requires the
+	  bh_gddr_init_ca_eye MRISC variant; production MRISC FW ignores the
+	  message and the handler reports it as unsupported. Intended for
+	  characterization builds only, never for release images.
+
 config TT_BH_ARC_EFUSE_BURN
 	bool "Enable the host eFuse burn message (TT_SMC_MSG_EFUSE_BURN_BITS)"
 	depends on TT_BH_EFUSE
