@@ -60,10 +60,20 @@ Quick summary:
 4. Continue with `git rebase --continue`
 5. Force push your updated branch
 
+#### CI and Mirror Pull Requests
+
+Our CI workflows only run on pull requests opened by users with write access to this repository. If you do not have write access, the checks on your PR will not run on their own. Instead:
+
+1. Open your PR from your fork as usual.
+2. A Tenstorrent team member will look over your changes, push your branch to one of our forks with your commits and authorship unchanged, and open a mirror PR from it. CI runs on the mirror PR, which links back to yours.
+3. Keep review discussion on your original PR, and push any fixes to the same branch you opened it from.
+4. CI does not rerun when you push. Leave a comment on your PR when your branch is ready, and a team member will update the mirror PR to rerun the checks.
+
 ### Review Process
 
 - Pull requests are reviewed on a **weekly basis**
 - Maintainers will provide feedback and may request changes
+- For PRs from contributors without write access, CI must pass on the mirror PR
 - Once approved, your PR will be merged to the main branch
 
 ## Code of Conduct
