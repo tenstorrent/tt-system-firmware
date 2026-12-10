@@ -196,6 +196,26 @@ static struct telemetry_table telemetry_table = {
 		[86] = {TAG_EFUSE_HARVESTED_L2CPU, TELEM_OFFSET(TAG_EFUSE_HARVESTED_L2CPU)},
 		[87] = {TAG_GDDR_MRISC_UNRESPONSIVE, TELEM_OFFSET(TAG_GDDR_MRISC_UNRESPONSIVE)},
 		[88] = {TAG_SUBSTRATE_VERSION, TELEM_OFFSET(TAG_SUBSTRATE_VERSION)},
+		[89] = {TAG_GDDR_0_CA_EYE_AREA, TELEM_OFFSET(TAG_GDDR_0_CA_EYE_AREA)},
+		[90] = {TAG_GDDR_1_CA_EYE_AREA, TELEM_OFFSET(TAG_GDDR_1_CA_EYE_AREA)},
+		[91] = {TAG_GDDR_2_CA_EYE_AREA, TELEM_OFFSET(TAG_GDDR_2_CA_EYE_AREA)},
+		[92] = {TAG_GDDR_3_CA_EYE_AREA, TELEM_OFFSET(TAG_GDDR_3_CA_EYE_AREA)},
+		[93] = {TAG_GDDR_4_CA_EYE_AREA, TELEM_OFFSET(TAG_GDDR_4_CA_EYE_AREA)},
+		[94] = {TAG_GDDR_5_CA_EYE_AREA, TELEM_OFFSET(TAG_GDDR_5_CA_EYE_AREA)},
+		[95] = {TAG_GDDR_6_CA_EYE_AREA, TELEM_OFFSET(TAG_GDDR_6_CA_EYE_AREA)},
+		[96] = {TAG_GDDR_7_CA_EYE_AREA, TELEM_OFFSET(TAG_GDDR_7_CA_EYE_AREA)},
+		[97] = {TAG_GDDR_CA_CENTER_STATUS, TELEM_OFFSET(TAG_GDDR_CA_CENTER_STATUS)},
+		[98] = {TAG_GDDR_CA_CENTER_FLAGS, TELEM_OFFSET(TAG_GDDR_CA_CENTER_FLAGS)},
+		[99] = {TAG_GDDR_CA_VREFC_CH0, TELEM_OFFSET(TAG_GDDR_CA_VREFC_CH0)},
+		[100] = {TAG_GDDR_CA_VREFC_CH1, TELEM_OFFSET(TAG_GDDR_CA_VREFC_CH1)},
+		[101] = {TAG_GDDR_0_1_CA_PHASE, TELEM_OFFSET(TAG_GDDR_0_1_CA_PHASE)},
+		[102] = {TAG_GDDR_2_3_CA_PHASE, TELEM_OFFSET(TAG_GDDR_2_3_CA_PHASE)},
+		[103] = {TAG_GDDR_4_5_CA_PHASE, TELEM_OFFSET(TAG_GDDR_4_5_CA_PHASE)},
+		[104] = {TAG_GDDR_6_7_CA_PHASE, TELEM_OFFSET(TAG_GDDR_6_7_CA_PHASE)},
+		[105] = {TAG_GDDR_0_1_CA_DRV_TERM, TELEM_OFFSET(TAG_GDDR_0_1_CA_DRV_TERM)},
+		[106] = {TAG_GDDR_2_3_CA_DRV_TERM, TELEM_OFFSET(TAG_GDDR_2_3_CA_DRV_TERM)},
+		[107] = {TAG_GDDR_4_5_CA_DRV_TERM, TELEM_OFFSET(TAG_GDDR_4_5_CA_DRV_TERM)},
+		[108] = {TAG_GDDR_6_7_CA_DRV_TERM, TELEM_OFFSET(TAG_GDDR_6_7_CA_DRV_TERM)},
 	},
 };
 /* clang-format on */
@@ -243,6 +263,12 @@ static void UpdateGddrTelemetry(void)
 	uint32_t uncorr_errs = 0;
 	uint32_t status = 0;
 	uint32_t speed = telemetry[TAG_GDDR_SPEED];
+	uint32_t ca_eye_area[NUM_GDDR] = {0};
+	uint32_t ca_center_status = 0;
+	uint32_t ca_center_flags = 0;
+	uint32_t ca_vrefc[2] = {0};
+	uint32_t ca_phase[NUM_GDDR / 2] = {0};
+	uint32_t ca_drv_term[NUM_GDDR / 2] = {0};
 
 	const uint32_t dram_mask = GetDramMask();
 
@@ -280,6 +306,32 @@ static void UpdateGddrTelemetry(void)
 			uncorr_errs |= (gddr_telemetry.uncorr_edc_rd_error << (i * 2)) |
 				       (gddr_telemetry.uncorr_edc_wr_error << (i * 2 + 1));
 			speed = gddr_telemetry.dram_speed;
+
+			/* The CA centering fields only exist from table v4 and are only final once
+			 * MRISC has finished training. read_gddr_telemetry_table() zeroes them for
+			 * older tables and MRISC zeroes the table at boot, so every field below is
+			 * only real when the center status is non-zero.
+			 */
+			const gddr_telemetry_table_t *t = &gddr_telemetry;
+
+			if (t->training_complete && t->ca_center_status != 0) {
+				const uint32_t nib = i * 4;
+				const uint32_t area_b = t->ca_center_area_ch1;
+				const uint32_t phase_b = (uint8_t)t->ca_phase_offset_ch1;
+				const uint32_t term = t->ca_termination_offset & 0x3;
+
+				ca_eye_area[i] = (area_b << 16) | t->ca_center_area_ch0;
+				ca_center_status |= (uint32_t)(t->ca_center_status & 0xF) << nib;
+				ca_center_flags |= (uint32_t)((t->ca_center_flags >> 3) & 0x3)
+						   << nib;
+				ca_vrefc[0] |= (uint32_t)(t->ca_vrefc_offset & 0xF) << nib;
+				ca_vrefc[1] |= (uint32_t)(t->ca_vrefc_offset_ch1 & 0xF) << nib;
+				ca_phase[i / 2] |=
+					((phase_b << 8) | (uint8_t)t->ca_phase_offset_ch0)
+					<< shift_val;
+				ca_drv_term[i / 2] |= ((term << 8) | (t->ca_phy_drv_tx_ca & 0x3F))
+						      << shift_val;
+			}
 		}
 	}
 
@@ -295,6 +347,17 @@ static void UpdateGddrTelemetry(void)
 		telemetry[TAG_GDDR_0_1_CORR_ERRS + i] = corr_errs[i];
 	}
 	telemetry[TAG_GDDR_UNCORR_ERRS] = uncorr_errs;
+	for (int i = 0; i < NUM_GDDR; i++) {
+		telemetry[TAG_GDDR_0_CA_EYE_AREA + i] = ca_eye_area[i];
+	}
+	for (int i = 0; i < NUM_GDDR / 2; i++) {
+		telemetry[TAG_GDDR_0_1_CA_PHASE + i] = ca_phase[i];
+		telemetry[TAG_GDDR_0_1_CA_DRV_TERM + i] = ca_drv_term[i];
+	}
+	telemetry[TAG_GDDR_CA_CENTER_STATUS] = ca_center_status;
+	telemetry[TAG_GDDR_CA_CENTER_FLAGS] = ca_center_flags;
+	telemetry[TAG_GDDR_CA_VREFC_CH0] = ca_vrefc[0];
+	telemetry[TAG_GDDR_CA_VREFC_CH1] = ca_vrefc[1];
 	telemetry[TAG_GDDR_STATUS] = status;
 	telemetry[TAG_GDDR_SPEED] = speed;
 	telemetry[TAG_GDDR_MRISC_UNRESPONSIVE] = get_mrisc_failed_mask();
