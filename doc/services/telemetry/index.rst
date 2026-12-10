@@ -73,6 +73,41 @@ for the tag in ``telemetry_table.tag_table``.
    (gdb) print telemetry_table.telemetry[7]
    $6 = 47
 
+Interpreting Values
+-------------------
+
+Every telemetry value is a 32-bit word. The per-tag documentation in the
+`telemetry group </tt-system-firmware/doxygen//group__telemetry__tags.html>`_ gives the unit and
+bit layout; the rules below apply to all tags.
+
+Update cadence
+   Static tags (IDs, limits from the firmware table, harvesting results) are written once at boot.
+   Dynamic tags are refreshed together, in one pass, every ``UPDATE_TELEM_SPEED`` ms
+   (default 100 ms, host adjustable). ``TIMER_HEARTBEAT`` increments once per pass. Values
+   pushed by the DMC (input power, fan RPM, fan speed feedback, thermal trip count, board power
+   limit) are only stored by the SMC at refresh time and are as old as the DMC's last message.
+
+Sampling and averaging
+   Dynamic values are instantaneous samples, not averages, with one exception: the ASIC
+   temperature is the mean of the eight PVT thermal sensors. Voltage, current and power of the
+   core rail, the GDDR IO rails and GDDR die temperatures are sampled together and may be
+   reused for up to one update interval if another firmware consumer has just taken a sample.
+
+Integer truncation
+   Floating-point measurements are stored as integers with the fraction dropped (for example
+   ``VCORE`` in mV, ``TDP`` in W, ``TDC`` in A), except the ASIC temperature, which is signed
+   16.16 fixed-point in degrees Celsius.
+
+Measured values versus limits
+   ``TDP`` and ``TDC`` are the measured core power and current, not design limits. The limits are
+   ``TDP_LIMIT_MAX``, ``TDC_LIMIT_MAX``, ``BOARD_POWER_LIMIT``, ``THM_LIMIT_THROTTLE`` and
+   ``THM_LIMIT_SHUTDOWN``.
+
+Unpopulated tags
+   A tag that exists in the header but that firmware never writes (for example
+   ``HARVESTING_STATE``, ``VREG_TEMPERATURE``, ``BOARD_TEMPERATURE``, ``INPUT_CURRENT``) reads 0.
+   Fan tags read ``0xFFFFFFFF`` when fan control is disabled.
+
 Tag IDs
 -------
 
