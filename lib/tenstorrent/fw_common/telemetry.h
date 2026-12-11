@@ -110,52 +110,131 @@ typedef union {
  * @{
  */
 
-/** @brief High part of the board ID. */
+/**
+ * @brief High part of the board ID (upper 32 bits of the 64-bit legacy board ID).
+ *
+ * Static; read from the firmware table at boot. See @ref TAG_BOARD_ID_EXT_HIGH for the
+ * extended board ID.
+ */
 #define TAG_BOARD_ID_HIGH 1
 
-/** @brief Low part of the board ID. */
+/** @brief Low part of the board ID (lower 32 bits of the 64-bit legacy board ID). Static. */
 #define TAG_BOARD_ID_LOW 2
 
-/** @brief ASIC ID. */
+/**
+ * @brief ASIC ID.
+ *
+ * Not populated on Blackhole: it has no entry in the Blackhole tag table and its data slot is
+ * never written, so it reads 0. Use @ref TAG_ASIC_ID_HIGH and @ref TAG_ASIC_ID_LOW instead.
+ */
 #define TAG_ASIC_ID 3
 
-/** @brief Harvesting state of the system. */
+/**
+ * @brief Harvesting state of the system.
+ *
+ * Blackhole firmware writes a constant 0 and never updates it. The harvesting result is
+ * reported by @ref TAG_ENABLED_TENSIX_COL, @ref TAG_ENABLED_ETH, @ref TAG_ENABLED_GDDR and
+ * @ref TAG_ENABLED_L2CPU.
+ */
 #define TAG_HARVESTING_STATE 4
 
-/** @brief Update interval for telemetry in milliseconds. */
+/**
+ * @brief Update interval for telemetry in milliseconds.
+ *
+ * The interval at which the dynamic tags are refreshed (default
+ * @ref TELEM_UPDATE_INTERVAL_DEFAULT_MS). It is the requested period of the refresh timer,
+ * not a measured one. Tracks changes made by the host, see @ref TelemetrySetUpdateInterval.
+ */
 #define TAG_UPDATE_TELEM_SPEED 5
 
-/** @brief VCore voltage in millivolts. */
+/**
+ * @brief VCore voltage in millivolts.
+ *
+ * Sampled at each telemetry update (see @ref TelemetrySetUpdateInterval) by reading the PMBus
+ * READ_VOUT register of the VCORE regulator over I2C (0.5 mV per LSB). Stored as an integer
+ * number of millivolts; the fraction is truncated.
+ */
 #define TAG_VCORE 6
 
-/** @brief Thermal design power (TDP) in watts. */
+/**
+ * @brief Measured VCore power in watts.
+ *
+ * Despite the name this is not a design limit: it is the instantaneous core power, computed
+ * by the firmware as @ref TAG_VCORE multiplied by the current that backs @ref TAG_TDC, and
+ * stored truncated to an integer number of watts. For the limit see @ref TAG_TDP_LIMIT_MAX.
+ */
 #define TAG_TDP 7
 
-/** @brief Thermal design current (TDC) in amperes. */
+/**
+ * @brief Measured VCore current in amperes.
+ *
+ * Despite the name this is not a design limit: it is the instantaneous core current read from
+ * the VCORE regulator over AVS (10 mA resolution), stored truncated to an integer number of
+ * amperes. For the limit see @ref TAG_TDC_LIMIT_MAX.
+ */
 #define TAG_TDC 8
 
-/** @brief VDD limits (min and max) in millivolts. */
+/**
+ * @brief VDD limits (min and max) in millivolts.
+ *
+ * - [31:16] maximum VDD
+ * - [15:0] minimum VDD
+ *
+ * Static; copied from the firmware table chip limits at boot.
+ */
 #define TAG_VDD_LIMITS 9
 
-/** @brief Thermal shutdown limit in degrees Celsius. */
+/**
+ * @brief Thermal shutdown limit in degrees Celsius.
+ *
+ * Static; a firmware constant (110 C, T_J_SHUTDOWN), not read from the firmware table.
+ */
 #define TAG_THM_LIMIT_SHUTDOWN 10
 
-/** @brief ASIC temperature in signed 16.16 fixed-point format. */
+/**
+ * @brief ASIC temperature in degrees Celsius, as signed 16.16 fixed-point.
+ *
+ * The integer part is in bits [31:16] and the fraction in bits [15:0]; negative values are
+ * two's complement. The value 0x80000000 means the reading is in error. The source is the
+ * average of the eight PVT thermal sensors, each corrected by a per-sensor calibration delta.
+ * Refreshed at each telemetry update, or reused from a sample no older than the update
+ * interval taken by another firmware consumer such as the fan controller. Convert with
+ * @ref ConvertTelemetryToFloat.
+ *
+ * The raw-to-temperature slope and offset in the PVT driver are still nominal constants
+ * rather than per-part fused values (marked TODO in the driver), so absolute accuracy is
+ * not established by the firmware source.
+ */
 #define TAG_ASIC_TEMPERATURE 11
 
-/** @brief Voltage regulator temperature in degrees Celsius. (Not implemented) */
+/** @brief Voltage regulator temperature. Not implemented: always 0. */
 #define TAG_VREG_TEMPERATURE 12
 
-/** @brief Board temperature in degrees Celsius. (Not implemented) */
+/** @brief Board temperature. Not implemented: always 0. */
 #define TAG_BOARD_TEMPERATURE 13
 
-/** @brief AI clock frequency in megahertz. */
+/**
+ * @brief AI clock frequency in megahertz.
+ *
+ * The current output frequency, computed from the live AICLK PLL registers at each telemetry
+ * update. This is the frequency actually programmed, which can differ from the frequency
+ * requested by the arbiters, see @ref TAG_AICLK_ARB_MIN and @ref TAG_AICLK_ARB_MAX. 0 if the
+ * clock is disabled.
+ */
 #define TAG_AICLK 14
 
-/** @brief AXI clock frequency in megahertz. */
+/**
+ * @brief AXI clock frequency in megahertz.
+ *
+ * Computed from the live PLL registers at each telemetry update; 0 if the clock is disabled.
+ */
 #define TAG_AXICLK 15
 
-/** @brief ARC clock frequency in megahertz. */
+/**
+ * @brief ARC clock frequency in megahertz.
+ *
+ * Computed from the live PLL registers at each telemetry update; 0 if the clock is disabled.
+ */
 #define TAG_ARCCLK 16
 
 /** @brief L2CPU clock 0 frequency in megahertz. */
@@ -175,6 +254,13 @@ typedef union {
  *      (1 = heartbeat alive, 0 = no heartbeat)
  * [31:16] - live link status bitmask
  *      (1 = link up, 0 = link down)
+ *
+ * Bit n corresponds to Ethernet instance n; harvested instances always read 0 in both
+ * halves. A heartbeat is "alive" when the counter in the Ethernet tile's L1 has changed since
+ * the previous telemetry update, so it is a change detector across consecutive updates: it
+ * depends on @ref TAG_UPDATE_TELEM_SPEED, and a counter that advances slower than the update
+ * interval reads as not alive. The link bit is set when the tile's PCS status register is
+ * non-zero at the time of the update.
  */
 #define TAG_ETH_LIVE_STATUS 21
 
@@ -196,13 +282,20 @@ typedef union {
  */
 #define TAG_GDDR_STATUS 22
 
-/** @brief GDDR speed in megabits per second. */
+/** @brief GDDR speed in megabits per second.
+ *
+ * The dram speed reported by the MRISC firmware telemetry table of the last enabled GDDR
+ * instance, refreshed at each telemetry update. If no instance can be read the previous value
+ * is kept.
+ */
 #define TAG_GDDR_SPEED 23
 
 /** @brief Ethernet firmware version. */
 #define TAG_ETH_FW_VERSION 24
 
-/** @brief GDDR firmware version. */
+/** @brief GDDR (MRISC) firmware version, `(major << 16) | minor`, read once at boot from the
+ * first enabled GDDR instance. 0 if no instance was readable.
+ */
 #define TAG_GDDR_FW_VERSION 25
 
 /** @brief DM application firmware version. */
@@ -220,40 +313,67 @@ typedef union {
 /** @brief L2CPU firmware version. */
 #define TAG_L2CPU_FW_VERSION 30
 
-/** @brief Fan speed as a percentage. 0xFFFFFFFF if fan control disabled. */
+/** @brief Fan speed as a percentage. 0xFFFFFFFF if fan control disabled.
+ *
+ * The speed last reported back by the DMC if it is non-zero, otherwise the speed the SMC fan
+ * controller most recently requested. This is therefore a commanded or fed-back duty cycle,
+ * not a measurement; see @ref TAG_FAN_RPM for the measured speed.
+ */
 #define TAG_FAN_SPEED 31
 
-/** @brief Timer heartbeat counter. */
+/** @brief Timer heartbeat counter.
+ *
+ * Incremented once per telemetry update, so it advances at the rate given by
+ * @ref TAG_UPDATE_TELEM_SPEED. A host can use it to check that the update loop is alive.
+ */
 #define TAG_TIMER_HEARTBEAT 32
 
-/** @brief Total number of telemetry tags. */
+/** @brief Total number of telemetry tags. The value equals @ref TAG_COUNT of the running
+ * firmware, i.e. one more than the highest tag ID.
+ */
 #define TAG_TELEM_ENUM_COUNT 33
 
-/** @brief Enabled Tensix columns. */
+/** @brief Enabled Tensix columns. Static bitmask after harvesting, bit n = column n. */
 #define TAG_ENABLED_TENSIX_COL 34
 
-/** @brief Enabled Ethernet interfaces. */
+/** @brief Enabled Ethernet interfaces. Static bitmask after harvesting, bit n = instance n. */
 #define TAG_ENABLED_ETH 35
 
-/** @brief Enabled GDDR interfaces. */
+/** @brief Enabled GDDR interfaces. Static bitmask after harvesting, bit n = instance n. */
 #define TAG_ENABLED_GDDR 36
 
-/** @brief Enabled L2CPU cores. */
+/** @brief Enabled L2CPU cores. Static bitmask after harvesting, bit n = core n. */
 #define TAG_ENABLED_L2CPU 37
 
-/** @brief PCIe usage information. */
+/** @brief PCIe usage information.
+ *
+ * Two 2-bit mode fields, taken from the firmware table PCIe property tables:
+ * - [1:0] PCIe instance 0 mode
+ * - [3:2] PCIe instance 1 mode
+ *
+ * Each mode is 0 = disabled, 1 = endpoint, 2 = root port. Static.
+ */
 #define TAG_PCIE_USAGE 38
 
-/** @brief Input current in amperes. */
+/** @brief Input current in amperes. Not populated by Blackhole firmware (no tag table
+ * entry, data slot never written, reads 0). */
 #define TAG_INPUT_CURRENT 39
 
-/** @brief NOC translation status. */
+/** @brief NOC translation status. 1 if NOC translation has been enabled, 0 if not. */
 #define TAG_NOC_TRANSLATION 40
 
-/** @brief Fan RPM. 0xFFFFFFFF if fan control disabled. */
+/** @brief Fan RPM. 0xFFFFFFFF if fan control disabled.
+ *
+ * The measured speed as last pushed to the SMC by the DMC; the SMC does not measure it
+ * itself, so the value is only as fresh as the DMC's most recent message. 0 until the first
+ * message arrives.
+ */
 #define TAG_FAN_RPM 41
 
 /** @brief GDDR 0 and 1 temperature.
+ *
+ * Read from the MRISC firmware telemetry table of each enabled GDDR instance, using only the
+ * low 8 bits of each 16-bit die temperature field. Disabled or unreadable instances read 0.
  *
  * Each die temperature is one byte in degrees Celsius, packed as:
  * - [31:24] GDDR 1 top die
@@ -293,7 +413,18 @@ typedef union {
  */
 #define TAG_GDDR_6_7_TEMP 45
 
-/** @brief GDDR 0 and 1 corrected errors. */
+/** @brief GDDR 0 and 1 corrected errors.
+ *
+ * Each field is an 8-bit EDC error count from the MRISC telemetry table; the count is
+ * truncated to its low 8 bits, so it wraps at 256. Layout of every
+ * `TAG_GDDR_x_y_CORR_ERRS` word, for the even instance x and the odd instance y = x + 1:
+ * - [31:24] GDDR y corrected write EDC errors
+ * - [23:16] GDDR y corrected read EDC errors
+ * - [15:8]  GDDR x corrected write EDC errors
+ * - [7:0]   GDDR x corrected read EDC errors
+ *
+ * Disabled instances and instances whose table cannot be read contribute 0.
+ */
 #define TAG_GDDR_0_1_CORR_ERRS 46
 
 /** @brief GDDR 2 and 3 corrected errors. */
@@ -305,25 +436,46 @@ typedef union {
 /** @brief GDDR 6 and 7 corrected errors. */
 #define TAG_GDDR_6_7_CORR_ERRS 49
 
-/** @brief GDDR uncorrected errors. */
+/** @brief GDDR uncorrected errors.
+ *
+ * One bit per instance and direction, set if the MRISC reports an uncorrected EDC error:
+ * - [2n] GDDR n uncorrected read EDC error
+ * - [2n+1] GDDR n uncorrected write EDC error
+ *
+ * Disabled instances and instances whose table cannot be read contribute 0.
+ */
 #define TAG_GDDR_UNCORR_ERRS 50
 
-/** @brief Maximum GDDR temperature. */
+/** @brief Maximum GDDR temperature in degrees Celsius.
+ *
+ * The highest top or bottom die temperature across all enabled GDDR instances, from the same
+ * sample as @ref TAG_GDDR_0_1_TEMP to @ref TAG_GDDR_6_7_TEMP. 0 if no instance was readable.
+ */
 #define TAG_MAX_GDDR_TEMP 51
 
-/** @brief ASIC location. */
+/** @brief ASIC location, as reported by the firmware table. Static. */
 #define TAG_ASIC_LOCATION 52
 
-/** @brief Board power limit in watts. */
+/** @brief Board power limit in watts.
+ *
+ * Written only when the DMC sends a power limit (for example from the cable); the value is the
+ * smaller of that and the firmware-table board power limit. It reads 0 until that message has
+ * been received. Also the limit enforced by the board power throttler.
+ */
 #define TAG_BOARD_POWER_LIMIT 53
 
-/** @brief Input power in watts. */
+/** @brief Input power in watts.
+ *
+ * Not measured by the SMC: it is the instantaneous board power reported by the DMC over
+ * SMBus plus the per-board additional board power from the firmware table. It is therefore
+ * only as fresh as the DMC's most recent message, and 0 until the first arrives.
+ */
 #define TAG_INPUT_POWER 54
 
-/** @brief Maximum TDC limit in amperes. */
+/** @brief Maximum TDC limit in amperes. Static; from the firmware table chip limits. */
 #define TAG_TDC_LIMIT_MAX 55
 
-/** @brief Thermal throttle limit in degrees Celsius. */
+/** @brief Thermal throttle limit in degrees Celsius. Static; from the firmware table. */
 #define TAG_THM_LIMIT_THROTTLE 56
 
 /** @brief Firmware build date. */
@@ -335,7 +487,10 @@ typedef union {
 /** @brief Enabled Tensix rows. */
 #define TAG_ENABLED_TENSIX_ROW 59
 
-/** @brief Thermal trip count. */
+/** @brief Thermal trip count.
+ *
+ * Pushed to the SMC by the DMC; the SMC only stores it. 16-bit count as reported by the DMC.
+ */
 #define TAG_THERM_TRIP_COUNT 60
 
 /** @brief High part of the ASIC ID. */
@@ -344,10 +499,17 @@ typedef union {
 /** @brief Low part of the ASIC ID. */
 #define TAG_ASIC_ID_LOW 62
 
-/** @brief Maximum AI clock frequency. */
+/** @brief Maximum AI clock frequency in megahertz. Static; the ASIC fmax from the firmware
+ * table.
+ */
 #define TAG_AICLK_LIMIT_MAX 63
 
-/** @brief Maximum TDP limit in watts. */
+/** @brief Maximum TDP limit in watts.
+ *
+ * The TDP limit currently enforced by the throttler. Initialised from the firmware table and
+ * overwritten whenever the host changes the limit with TT_SMC_MSG_SET_TDP_LIMIT, so it is not
+ * constant. Compare with the measured power in @ref TAG_TDP.
+ */
 #define TAG_TDP_LIMIT_MAX 64
 
 /**
@@ -420,7 +582,10 @@ typedef union {
  */
 #define TAG_HOST_AICLK_LIMIT 70
 
-/** @brief Number of SMBUS target errors observed. */
+/** @brief Number of SMBUS target errors observed.
+ *
+ * Running count since boot, read from the SMBus target driver at each telemetry update.
+ */
 #define TAG_SMBUS_ERRORS 71
 
 /**
@@ -460,14 +625,19 @@ typedef union {
 /** @brief Number of times kernel NOP throttling has started.
  *
  * Counts the transitions into the throttled (NOP) state since boot, derived
- * from the throttler's transition counter. Monotonically increasing.
+ * from the throttler's transition counter. Monotonically increasing. A throttle episode that
+ * has begun but not yet ended is already counted.
  */
 #define TAG_NOP_START_COUNT 76
 
 /** @brief Time kernel NOP throttling was active during the last telemetry
  * update window, in milliseconds.
  *
- * Reflects how long NOPs were on over the most recent telemetry update interval.
+ * Reflects how long NOPs were on over the most recent telemetry update interval, measured as
+ * the increase of the accumulated NOP-on time since the previous update. The first sample
+ * after boot is clamped to one update interval. The window is the actual time between updates,
+ * which can differ from @ref TAG_UPDATE_TELEM_SPEED if the system work queue is delayed, so the
+ * value can exceed the nominal interval.
  */
 #define TAG_NOP_ON_DURATION 77
 
