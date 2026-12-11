@@ -137,8 +137,8 @@ typedef union {
 /** @brief VCore voltage in millivolts. */
 #define TAG_VCORE 6
 
-/** @brief Thermal design power (TDP) in watts. */
-#define TAG_TDP 7
+/** @brief Measured VCORE power in watts (see @ref TAG_VCORE_POWER_LIMIT_MAX for the limit). */
+#define TAG_VCORE_POWER 7
 
 /** @brief Thermal design current (TDC) in amperes. */
 #define TAG_TDC 8
@@ -356,8 +356,8 @@ typedef union {
 /** @brief Maximum AI clock frequency. */
 #define TAG_AICLK_LIMIT_MAX 63
 
-/** @brief Maximum TDP limit in watts. */
-#define TAG_TDP_LIMIT_MAX 64
+/** @brief Maximum VCORE power limit in watts. */
+#define TAG_VCORE_POWER_LIMIT_MAX 64
 
 /**
  * @brief Effective minimum AICLK arbiter value in megahertz, and the effective arbiter
@@ -381,9 +381,9 @@ typedef union {
  * - Upper 16 bits: arbiter number from @ref aiclk_arb_max
  *
  * The frequency represents the lowest frequency limit imposed by all enabled maximum arbiters.
- * Multiple arbiters may impose maximum frequency limits (e.g., TDP, TDC, thermal throttling),
- * and the lowest (most restrictive) value is effective. This value takes precedence over
- * TAG_AICLK_ARB_MIN when determining the final target frequency.
+ * Multiple arbiters may impose maximum frequency limits (e.g., VCORE power, TDC, thermal
+ * throttling), and the lowest (most restrictive) value is effective. This value takes precedence
+ * over TAG_AICLK_ARB_MIN when determining the final target frequency.
  *
  * @see @ref aiclk_arb_max
  */
@@ -674,7 +674,7 @@ uint8_t TelemetrySetUpdateInterval(uint32_t interval_ms);
 void UpdateDmFwVersion(uint32_t bl_version, uint32_t app_version);
 void UpdateTelemetryNocTranslation(bool translation_enabled);
 void UpdateTelemetryBoardPowerLimit(uint32_t power_limit);
-void UpdateTelemetryTdpLimit(uint32_t tdp_limit);
+void UpdateTelemetryVcorePowerLimit(uint32_t vcore_power_limit);
 void UpdateTelemetryThermTripCount(uint16_t therm_trip_count);
 void UpdateTelemetryHostAiclkLimit(uint32_t fmax);
 void UpdateTelemetryKernelThrottler(bool enabled, uint32_t stop_nops_freq);

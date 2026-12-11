@@ -156,7 +156,7 @@ TT_SMC_MSG_SET_WDT = 0xC1
 TT_SMC_MSG_READ_TS = 0x1B
 TT_SMC_MSG_READ_PD = 0x1C
 TT_SMC_MSG_READ_VM = 0x1D
-TT_SMC_MSG_SET_TDP_LIMIT = 0x22
+TT_SMC_MSG_SET_VCORE_POWER_LIMIT = 0x22
 TT_SMC_MSG_SET_ASIC_HOST_FMAX = 0x23
 TT_SMC_MSG_CHARACTERISATION = 0xC6
 TT_SMC_MSG_COUNTER = 0x35
@@ -192,7 +192,7 @@ TT_SUB_MSG_SET_KERNEL_THROTTLER_ENABLED = 0x2
 TT_SUB_MSG_SET_KERNEL_THROTTLER_STOP_NOPS_FREQ = 0x3
 
 # Telemetry tags
-TAG_TDP = 7
+TAG_VCORE_POWER = 7
 TAG_DM_APP_FW_VERSION = 26
 TAG_ETH_LIVE_STATUS = 21
 TAG_CM_FW_VERSION = 29
@@ -1824,15 +1824,15 @@ def test_pvt_comprehensive(arc_chip_dut, asic_id):
 
 def power_state_toggle_test(arc_chip_dut, asic_id, board_name):
     """
-    Validates that toggling between high and low power states results in expected TDP delta
-    Returns 0 on success, 1 if TDP delta is <= 70W after 4 polls.
-    Galaxy, loudbox, and quietbox2 skip TDP validation and always return 0.
+    Validates that toggling between high and low power states results in expected input power delta
+    Returns 0 on success, 1 if input power delta is <= 70W after 4 polls.
+    Galaxy, loudbox, and quietbox2 skip input power validation and always return 0.
     """
     expected_power_delta = 70
     settling_time = 0.5
     poll_attempts = 4
     arc_chip = pyluwen.detect_chips()[asic_id]
-    skip_tdp = _skip_boards(board_name)
+    skip_input_power = _skip_boards(board_name)
 
     try:
         logger.info("Setting power state to high")
@@ -1844,14 +1844,14 @@ def power_state_toggle_test(arc_chip_dut, asic_id, board_name):
     time.sleep(settling_time)  # Allow power state to stabilize
 
     # Measure input power in high power state
-    if not skip_tdp:
+    if not skip_input_power:
         high_power = read_telem(arc_chip, TAG_INPUT_POWER)
         logger.info(f"High power state input power: {high_power}W")
 
     logger.info("Setting power state to low")
     arc_chip.set_power_state("low")
 
-    if skip_tdp:
+    if skip_input_power:
         time.sleep(settling_time)
         return 0
 
@@ -1877,7 +1877,7 @@ def power_state_toggle_test(arc_chip_dut, asic_id, board_name):
 
 def test_power_state_toggle(arc_chip_dut, asic_id, board_name):
     """
-    Validates that toggling between high and low power states results in a TDP delta > 70W
+    Validates that toggling between high and low power states results in an input power delta > 70W
     For galaxy, loudbox, and quietbox2, only validates power state setting functionality.
     """
     assert 0 == power_state_toggle_test(arc_chip_dut, asic_id, board_name), (
@@ -2117,45 +2117,49 @@ def test_gddr_reset(arc_chip_dut, asic_id):
     assert fail_count == 0, f"{fail_count} non-harvested GDDR instances failed reset"
 
 
-def test_set_tdp_limit(arc_chip_dut, asic_id):
+def test_set_vcore_power_limit(arc_chip_dut, asic_id):
     """
-    Validates that the SET_TDP_LIMIT message works
+    Validates that the SET_VCORE power_LIMIT message works
 
-    Sets a TDP limit of 75 W, since that should be lower than the default on all boards.
-    Verifies through telemetry that the TDP limit was set correctly.
-    Verifies that the TDP limit can be restored to the default value.
+    Sets a VCORE power limit of 75 W, since that should be lower than the default on all boards.
+    Verifies through telemetry that the VCORE power limit was set correctly.
+    Verifies that the VCORE power limit can be restored to the default value.
 
-    Note that this test currently still works even if the TDP throttler is disabled.
+    Note that this test currently still works even if the VCORE power throttler is disabled.
     """
     arc_chip = pyluwen.detect_chips()[asic_id]
 
-    orig_tdp_limit = arc_chip.get_telemetry().tdp_limit_max
-    logger.info(f"Original TDP limit: {orig_tdp_limit}")
+    orig_vcore_power_limit = arc_chip.get_telemetry().tdp_limit_max
+    logger.info(f"Original VCORE power limit: {orig_vcore_power_limit}")
 
-    # Set TDP limit to 75 watts
-    NEW_TDP_LIMIT = 75
+    # Set VCORE power limit to 75 watts
+    NEW_VCORE_POWER_LIMIT = 75
 
     response = arc_chip.as_bh().arc_msg_buf(
-        [TT_SMC_MSG_SET_TDP_LIMIT, NEW_TDP_LIMIT, 0, 0, 0, 0, 0, 0]
+        [TT_SMC_MSG_SET_VCORE_POWER_LIMIT, NEW_VCORE_POWER_LIMIT, 0, 0, 0, 0, 0, 0]
     )
-    assert response[0] == 0, f"Failed to set TDP limit to {NEW_TDP_LIMIT} watts"
+    assert response[0] == 0, (
+        f"Failed to set VCORE power limit to {NEW_VCORE_POWER_LIMIT} watts"
+    )
 
-    tdp_limit = arc_chip.get_telemetry().tdp_limit_max
-    logger.info(f"New TDP limit: {tdp_limit}")
+    vcore_power_limit = arc_chip.get_telemetry().tdp_limit_max
+    logger.info(f"New VCORE power limit: {vcore_power_limit}")
 
-    assert tdp_limit == NEW_TDP_LIMIT, f"TDP limit not set to {NEW_TDP_LIMIT} watts"
+    assert vcore_power_limit == NEW_VCORE_POWER_LIMIT, (
+        f"VCORE power limit not set to {NEW_VCORE_POWER_LIMIT} watts"
+    )
 
-    # Set TDP limit to default
+    # Set VCORE power limit to default
     response = arc_chip.as_bh().arc_msg_buf(
-        [TT_SMC_MSG_SET_TDP_LIMIT, 0, 1, 0, 0, 0, 0, 0]
+        [TT_SMC_MSG_SET_VCORE_POWER_LIMIT, 0, 1, 0, 0, 0, 0, 0]
     )
-    assert response[0] == 0, "Failed to restore default TDP limit"
+    assert response[0] == 0, "Failed to restore default VCORE power limit"
 
-    tdp_limit = arc_chip.get_telemetry().tdp_limit_max
-    logger.info(f"Default TDP limit: {tdp_limit}")
+    vcore_power_limit = arc_chip.get_telemetry().tdp_limit_max
+    logger.info(f"Default VCORE power limit: {vcore_power_limit}")
 
-    assert tdp_limit == orig_tdp_limit, (
-        f"TDP limit not restored to {orig_tdp_limit} watts"
+    assert vcore_power_limit == orig_vcore_power_limit, (
+        f"VCORE power limit not restored to {orig_vcore_power_limit} watts"
     )
 
 

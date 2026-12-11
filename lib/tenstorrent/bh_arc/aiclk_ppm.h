@@ -26,7 +26,7 @@
  */
 enum aiclk_arb_max {
 	aiclk_arb_max_fmax,             /**< Maximum frequency limit */
-	aiclk_arb_max_tdp,              /**< Thermal Design Power limit */
+	aiclk_arb_max_vcore_power,      /**< VCORE power limit */
 	aiclk_arb_max_fast_tdc,         /**< Fast Thermal Design Current limit */
 	aiclk_arb_max_tdc,              /**< Thermal Design Current limit */
 	aiclk_arb_max_thm,              /**< Thermal limit */

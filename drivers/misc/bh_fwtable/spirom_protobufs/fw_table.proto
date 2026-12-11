@@ -24,7 +24,7 @@ message FwTable {
     uint32 vdd_max = 2;
     uint32 vdd_min = 3;
     int32 voltage_margin = 4;
-    uint32 tdp_limit = 5;
+    uint32 vcore_power_limit = 5;
     uint32 tdc_limit = 6;
     uint32 thm_limit = 7;
     uint32 tdc_fast_limit = 8;
@@ -35,7 +35,7 @@ message FwTable {
     uint32 gddr_thm_limit = 13;
     uint32 board_power_limit = 14;
     uint32 additional_board_power = 15;
-    uint32 max_tdp_limit = 16;
+    uint32 max_vcore_power_limit = 16;
     uint32 kernel_throttler_stop_nops_freq = 17;
     uint32 gddr_therm_trip_temp = 18;
     uint32 gddr_therm_trip_critical_temp = 19;

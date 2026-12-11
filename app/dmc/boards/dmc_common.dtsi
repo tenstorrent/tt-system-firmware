@@ -187,10 +187,10 @@
 			telemetry-tag = <11>;
 		};
 
-		tdp {
+		vcore_power {
 			channel-type = <45>; /* SENSOR_CHAN_POWER */
 			channel-index = <0>;
-			telemetry-tag = <7>;
+			telemetry-tag = <7>; /* TAG_VCORE_POWER */
 		};
 	};
 };

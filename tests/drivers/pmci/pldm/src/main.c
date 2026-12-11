@@ -249,7 +249,7 @@ ZTEST(dmc_pldm_mctp_transport, test_get_pdr_numeric_sensor_units)
 		uint8_t base_unit;
 	} checks[] = {
 		{2U, BH_PLDM_SENSOR_ID_ASIC_TEMP, PLDM_SENSOR_UNIT_DEGRESS_C},
-		{3U, BH_PLDM_SENSOR_ID_TDP, PLDM_SENSOR_UNIT_WATTS},
+		{3U, BH_PLDM_SENSOR_ID_VCORE_POWER, PLDM_SENSOR_UNIT_WATTS},
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(checks); i++) {

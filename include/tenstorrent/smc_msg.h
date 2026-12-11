@@ -75,8 +75,8 @@ enum tt_smc_msg {
 	/** @brief @ref power_setting_rqst "Power Setting Request"*/
 	TT_SMC_MSG_POWER_SETTING = 0x21,
 
-	/** @brief @ref set_tdp_limit_rqst "Set TDP limit request" */
-	TT_SMC_MSG_SET_TDP_LIMIT = 0x22,
+	/** @brief @ref set_vcore_power_limit_rqst "Set VCORE power limit request" */
+	TT_SMC_MSG_SET_VCORE_POWER_LIMIT = 0x22,
 
 	/** @brief @ref set_asic_host_fmax_rqst "Set ASIC fmax request" */
 	TT_SMC_MSG_SET_ASIC_HOST_FMAX = 0x23,
