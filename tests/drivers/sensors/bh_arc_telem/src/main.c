@@ -19,8 +19,8 @@ static const struct device *const smc_smbus_bus =
 	DEVICE_DT_GET(DT_BUS(DT_PHANDLE(DT_NODELABEL(smc_sensor), arc)));
 
 SENSOR_DT_READ_IODEV(temp_iodev, DT_NODELABEL(smc_sensor), {SENSOR_CHAN_DIE_TEMP, 0});
-SENSOR_DT_READ_IODEV(tdp_iodev, DT_NODELABEL(smc_sensor), {SENSOR_CHAN_POWER, 0});
-SENSOR_DT_READ_IODEV(temp_tdp_iodev, DT_NODELABEL(smc_sensor), {SENSOR_CHAN_DIE_TEMP, 0},
+SENSOR_DT_READ_IODEV(vcore_power_iodev, DT_NODELABEL(smc_sensor), {SENSOR_CHAN_POWER, 0});
+SENSOR_DT_READ_IODEV(temp_vcore_power_iodev, DT_NODELABEL(smc_sensor), {SENSOR_CHAN_DIE_TEMP, 0},
 		     {SENSOR_CHAN_POWER, 0});
 
 RTIO_DEFINE(test_rtio, 2, 2);
@@ -179,7 +179,7 @@ ZTEST(bh_arc_telem, test_decode_channel_index_mismatch_returns_enodata)
 	struct sensor_value value;
 	int rc;
 
-	rc = read_channel(&tdp_iodev, SENSOR_CHAN_POWER, 1U, &value);
+	rc = read_channel(&vcore_power_iodev, SENSOR_CHAN_POWER, 1U, &value);
 	zassert_equal(rc, -ENODATA, "expected -ENODATA, got %d", rc);
 }
 
@@ -212,7 +212,7 @@ ZTEST(bh_arc_telem, test_decode_multi_channel_progresses_fit)
 
 	zassert_true(read_size <= sizeof(read_buf), "buffer too small");
 
-	rc = sensor_read(&temp_tdp_iodev, &test_rtio, read_buf, read_size);
+	rc = sensor_read(&temp_vcore_power_iodev, &test_rtio, read_buf, read_size);
 	zassert_ok(rc, "multi-channel read failed: %d", rc);
 
 	rc = decoder->decode(read_buf, temp_chan, &fit, 2U, &temp_value);

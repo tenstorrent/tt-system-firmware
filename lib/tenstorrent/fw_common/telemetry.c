@@ -93,9 +93,9 @@ void UpdateTelemetryBoardPowerLimit(uint32_t power_limit)
 	telemetry_set(TAG_BOARD_POWER_LIMIT, power_limit);
 }
 
-void UpdateTelemetryTdpLimit(uint32_t tdp_limit)
+void UpdateTelemetryVcorePowerLimit(uint32_t vcore_power_limit)
 {
-	telemetry_set(TAG_TDP_LIMIT_MAX, tdp_limit);
+	telemetry_set(TAG_VCORE_POWER_LIMIT_MAX, vcore_power_limit);
 }
 
 void UpdateTelemetryThermTripCount(uint16_t therm_trip_count)

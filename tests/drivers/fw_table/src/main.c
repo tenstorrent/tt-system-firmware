@@ -52,7 +52,7 @@ static const struct device *const fwtable_dev = DEVICE_DT_GET(FWTABLE_NODE);
 
 #define FD_AREA_ERASE_SIZE 0x1000U
 
-#define DEFAULT_TDP_LIMIT 150U
+#define DEFAULT_VCORE_POWER_LIMIT 150U
 /* Stands in for a cmfwcfg that pins the link speed, as the Galaxy tables do. */
 #define DEFAULT_ETH_SPEED 200U
 /* Distinct per instance so a pci0 override cannot silently rewrite pci1. */
@@ -91,13 +91,13 @@ static size_t encode_override(const FwTableOverride *ovr, uint8_t *out, size_t o
 	return total;
 }
 
-static size_t encode_tdp_limit_override(uint8_t *out, size_t out_size, uint32_t value)
+static size_t encode_vcore_power_limit_override(uint8_t *out, size_t out_size, uint32_t value)
 {
 	FwTableOverride ovr = FwTableOverride_init_zero;
 
 	ovr.has_chip_limits = true;
-	ovr.chip_limits.has_tdp_limit = true;
-	ovr.chip_limits.tdp_limit = value;
+	ovr.chip_limits.has_vcore_power_limit = true;
+	ovr.chip_limits.vcore_power_limit = value;
 
 	return encode_override(&ovr, out, out_size);
 }
@@ -113,13 +113,13 @@ static size_t encode_vdd_min_override(uint8_t *out, size_t out_size, uint32_t va
 	return encode_override(&ovr, out, out_size);
 }
 
-static size_t encode_max_tdp_limit_override(uint8_t *out, size_t out_size, uint32_t value)
+static size_t encode_max_vcore_power_limit_override(uint8_t *out, size_t out_size, uint32_t value)
 {
 	FwTableOverride ovr = FwTableOverride_init_zero;
 
 	ovr.has_chip_limits = true;
-	ovr.chip_limits.has_max_tdp_limit = true;
-	ovr.chip_limits.max_tdp_limit = value;
+	ovr.chip_limits.has_max_vcore_power_limit = true;
+	ovr.chip_limits.max_vcore_power_limit = value;
 
 	return encode_override(&ovr, out, out_size);
 }
@@ -226,7 +226,7 @@ static void reset_fwtable(void)
 	FwTable *t = (FwTable *)tt_bh_fwtable_get_fw_table(fwtable_dev);
 
 	memset(t, 0, sizeof(*t));
-	t->chip_limits.tdp_limit = DEFAULT_TDP_LIMIT;
+	t->chip_limits.vcore_power_limit = DEFAULT_VCORE_POWER_LIMIT;
 	t->eth_property_table.has_eth_speed_override = true;
 	t->eth_property_table.eth_speed_override = DEFAULT_ETH_SPEED;
 	t->pci0_property_table.max_pcie_speed = DEFAULT_PCI0_SPEED;
@@ -267,14 +267,14 @@ ZTEST_SUITE(bh_fwtable_ccfgovr, NULL, suite_setup, before_each, NULL, NULL);
 ZTEST(bh_fwtable_ccfgovr, test_happy_path_active_bank_applies)
 {
 	uint8_t body[16];
-	size_t body_len = encode_tdp_limit_override(body, sizeof(body), 175);
+	size_t body_len = encode_vcore_power_limit_override(body, sizeof(body), 175);
 	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
 
 	write_bank(BANK_A_ADDR, &hdr, body, body_len);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit, 175,
-		      "expected override to set tdp_limit=175");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit, 175,
+		      "expected override to set vcore_power_limit=175");
 	zassert_equal(
 		tt_bh_fwtable_get_fw_table(fwtable_dev)->eth_property_table.eth_speed_override,
 		DEFAULT_ETH_SPEED, "fields absent from the override must keep their cmfwcfg value");
@@ -284,21 +284,22 @@ ZTEST(bh_fwtable_ccfgovr, test_happy_path_active_bank_applies)
 }
 
 /**
- * @brief Test that max_tdp_limit can be overridden independently of tdp_limit
+ * @brief Test that max_vcore_power_limit can be overridden independently of vcore_power_limit
  */
-ZTEST(bh_fwtable_ccfgovr, test_max_tdp_limit_override_applies)
+ZTEST(bh_fwtable_ccfgovr, test_max_vcore_power_limit_override_applies)
 {
 	uint8_t body[16];
-	size_t body_len = encode_max_tdp_limit_override(body, sizeof(body), 250U);
+	size_t body_len = encode_max_vcore_power_limit_override(body, sizeof(body), 250U);
 	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
 
 	write_bank(BANK_A_ADDR, &hdr, body, body_len);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.max_tdp_limit, 250U,
-		      "expected override to set max_tdp_limit=250");
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
-		      DEFAULT_TDP_LIMIT, "max_tdp_limit override must not clobber tdp_limit");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.max_vcore_power_limit,
+		      250U, "expected override to set max_vcore_power_limit=250");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit,
+		      DEFAULT_VCORE_POWER_LIMIT,
+		      "max_vcore_power_limit override must not clobber vcore_power_limit");
 }
 
 /**
@@ -315,8 +316,9 @@ ZTEST(bh_fwtable_ccfgovr, test_vdd_min_override_applies)
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
 	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vdd_min, 780U,
 		      "expected override to set vdd_min=780");
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
-		      DEFAULT_TDP_LIMIT, "vdd_min override must not clobber tdp_limit");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit,
+		      DEFAULT_VCORE_POWER_LIMIT,
+		      "vdd_min override must not clobber vcore_power_limit");
 }
 
 /**
@@ -444,20 +446,20 @@ ZTEST(bh_fwtable_ccfgovr, test_pci1_max_pcie_speed_override_applies)
 ZTEST(bh_fwtable_ccfgovr, test_newer_seq_in_bank_b_wins)
 {
 	uint8_t body_a[16];
-	size_t body_a_len = encode_tdp_limit_override(body_a, sizeof(body_a), 77);
+	size_t body_a_len = encode_vcore_power_limit_override(body_a, sizeof(body_a), 77);
 	struct ccfgovr_bank_hdr hdr_a = {.magic = CCFGOVR_MAGIC, .seq = 1};
 
 	write_bank(BANK_A_ADDR, &hdr_a, body_a, body_a_len);
 
 	uint8_t body_b[16];
-	size_t body_b_len = encode_tdp_limit_override(body_b, sizeof(body_b), 88);
+	size_t body_b_len = encode_vcore_power_limit_override(body_b, sizeof(body_b), 88);
 	struct ccfgovr_bank_hdr hdr_b = {.magic = CCFGOVR_MAGIC, .seq = 2};
 
 	write_bank(BANK_B_ADDR, &hdr_b, body_b, body_b_len);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit, 88,
-		      "expected bank B's newer-seq override to win (tdp_limit=88, not 77)");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit, 88,
+		      "expected bank B's newer-seq override to win (vcore_power_limit=88, not 77)");
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev),
 		      CCFGOVR_STATE(STANDBY, APPLIED) | BH_FWTABLE_CCFGOVR_STATE_HAS_OVERRIDES);
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_seq(fwtable_dev), 2U);
@@ -476,8 +478,9 @@ ZTEST(bh_fwtable_ccfgovr, test_protobuf_decode_fails)
 	write_bank(BANK_A_ADDR, &hdr, garbage_body, sizeof(garbage_body));
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
-		      DEFAULT_TDP_LIMIT, "override must not be applied when protobuf decode fails");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit,
+		      DEFAULT_VCORE_POWER_LIMIT,
+		      "override must not be applied when protobuf decode fails");
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev), CCFGOVR_STATE(REJECTED, EMPTY));
 }
 
@@ -487,7 +490,7 @@ ZTEST(bh_fwtable_ccfgovr, test_protobuf_decode_fails)
 ZTEST(bh_fwtable_ccfgovr, test_body_crc_mismatch)
 {
 	uint8_t body[16];
-	size_t body_len = encode_tdp_limit_override(body, sizeof(body), 140U);
+	size_t body_len = encode_vcore_power_limit_override(body, sizeof(body), 140U);
 	struct ccfgovr_bank_hdr hdr = {
 		.magic = CCFGOVR_MAGIC,
 		.seq = 2,
@@ -498,8 +501,9 @@ ZTEST(bh_fwtable_ccfgovr, test_body_crc_mismatch)
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
 
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
-		      DEFAULT_TDP_LIMIT, "override must not be applied when body CRC mismatches");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit,
+		      DEFAULT_VCORE_POWER_LIMIT,
+		      "override must not be applied when body CRC mismatches");
 }
 
 /**
@@ -509,7 +513,7 @@ ZTEST(bh_fwtable_ccfgovr, test_active_invalid_falls_back_to_inactive)
 {
 	/* ccfgovra has wrong checksum */
 	uint8_t body_a[16];
-	size_t body_a_len = encode_tdp_limit_override(body_a, sizeof(body_a), 999);
+	size_t body_a_len = encode_vcore_power_limit_override(body_a, sizeof(body_a), 999);
 	struct ccfgovr_bank_hdr hdr_a = {
 		.magic = CCFGOVR_MAGIC,
 		.seq = 5,
@@ -520,14 +524,14 @@ ZTEST(bh_fwtable_ccfgovr, test_active_invalid_falls_back_to_inactive)
 
 	/* ccfgovrb is valid */
 	uint8_t body_b[16];
-	size_t body_b_len = encode_tdp_limit_override(body_b, sizeof(body_b), 120);
+	size_t body_b_len = encode_vcore_power_limit_override(body_b, sizeof(body_b), 120);
 	struct ccfgovr_bank_hdr hdr_b = {.magic = CCFGOVR_MAGIC, .seq = 4};
 
 	write_bank(BANK_B_ADDR, &hdr_b, body_b, body_b_len);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit, 120,
-		      "expected fallback to inactive bank's override (tdp_limit=120)");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit, 120,
+		      "expected fallback to inactive bank's override (vcore_power_limit=120)");
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev),
 		      CCFGOVR_STATE(REJECTED, APPLIED) | BH_FWTABLE_CCFGOVR_STATE_HAS_OVERRIDES);
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_seq(fwtable_dev), 4U);
@@ -539,7 +543,7 @@ ZTEST(bh_fwtable_ccfgovr, test_active_invalid_falls_back_to_inactive)
 ZTEST(bh_fwtable_ccfgovr, test_both_banks_invalid_no_override)
 {
 	uint8_t body[16];
-	size_t body_len = encode_tdp_limit_override(body, sizeof(body), 140U);
+	size_t body_len = encode_vcore_power_limit_override(body, sizeof(body), 140U);
 
 	struct ccfgovr_bank_hdr hdr_a = {
 		.magic = CCFGOVR_MAGIC,
@@ -555,8 +559,9 @@ ZTEST(bh_fwtable_ccfgovr, test_both_banks_invalid_no_override)
 	write_bank(BANK_B_ADDR, &hdr_b, body, body_len);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
-		      DEFAULT_TDP_LIMIT, "override must not be applied when both banks invalid");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit,
+		      DEFAULT_VCORE_POWER_LIMIT,
+		      "override must not be applied when both banks invalid");
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev), CCFGOVR_STATE(REJECTED, EMPTY));
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_seq(fwtable_dev), 0U);
 }
@@ -569,7 +574,7 @@ ZTEST(bh_fwtable_ccfgovr, test_both_banks_invalid_no_override)
 ZTEST(bh_fwtable_ccfgovr, test_newer_empty_bank_clears_older_override)
 {
 	uint8_t body_a[16];
-	size_t body_a_len = encode_tdp_limit_override(body_a, sizeof(body_a), 77);
+	size_t body_a_len = encode_vcore_power_limit_override(body_a, sizeof(body_a), 77);
 	struct ccfgovr_bank_hdr hdr_a = {.magic = CCFGOVR_MAGIC, .seq = 1};
 	struct ccfgovr_bank_hdr hdr_b = {.magic = CCFGOVR_MAGIC, .seq = 2};
 
@@ -577,8 +582,9 @@ ZTEST(bh_fwtable_ccfgovr, test_newer_empty_bank_clears_older_override)
 	write_bank(BANK_B_ADDR, &hdr_b, NULL, 0);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
-		      DEFAULT_TDP_LIMIT, "newer empty bank must clear the older bank's override");
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit,
+		      DEFAULT_VCORE_POWER_LIMIT,
+		      "newer empty bank must clear the older bank's override");
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev),
 		      CCFGOVR_STATE(STANDBY, APPLIED));
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_seq(fwtable_dev), 2U);
@@ -593,7 +599,7 @@ ZTEST(bh_fwtable_ccfgovr, test_newer_empty_bank_clears_older_override)
 ZTEST(bh_fwtable_ccfgovr, test_corrupt_empty_bank_resurrects_older_override)
 {
 	uint8_t body_a[16];
-	size_t body_a_len = encode_tdp_limit_override(body_a, sizeof(body_a), 77);
+	size_t body_a_len = encode_vcore_power_limit_override(body_a, sizeof(body_a), 77);
 	struct ccfgovr_bank_hdr hdr_a = {.magic = CCFGOVR_MAGIC, .seq = 1};
 	struct ccfgovr_bank_hdr hdr_b = {.magic = CCFGOVR_MAGIC, .seq = 2, .cksum = 0x12345678U};
 
@@ -601,7 +607,7 @@ ZTEST(bh_fwtable_ccfgovr, test_corrupt_empty_bank_resurrects_older_override)
 	write_bank(BANK_B_ADDR, &hdr_b, NULL, 0);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit, 77U);
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit, 77U);
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev),
 		      CCFGOVR_STATE(APPLIED, REJECTED) | BH_FWTABLE_CCFGOVR_STATE_HAS_OVERRIDES);
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_seq(fwtable_dev), 1U);
@@ -613,19 +619,19 @@ ZTEST(bh_fwtable_ccfgovr, test_corrupt_empty_bank_resurrects_older_override)
 ZTEST(bh_fwtable_ccfgovr, test_equal_seq_prefers_bank_a)
 {
 	uint8_t body_a[16];
-	size_t body_a_len = encode_tdp_limit_override(body_a, sizeof(body_a), 77);
+	size_t body_a_len = encode_vcore_power_limit_override(body_a, sizeof(body_a), 77);
 	struct ccfgovr_bank_hdr hdr_a = {.magic = CCFGOVR_MAGIC, .seq = 3};
 
 	write_bank(BANK_A_ADDR, &hdr_a, body_a, body_a_len);
 
 	uint8_t body_b[16];
-	size_t body_b_len = encode_tdp_limit_override(body_b, sizeof(body_b), 88);
+	size_t body_b_len = encode_vcore_power_limit_override(body_b, sizeof(body_b), 88);
 	struct ccfgovr_bank_hdr hdr_b = {.magic = CCFGOVR_MAGIC, .seq = 3};
 
 	write_bank(BANK_B_ADDR, &hdr_b, body_b, body_b_len);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit, 77U);
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit, 77U);
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev),
 		      CCFGOVR_STATE(APPLIED, STANDBY) | BH_FWTABLE_CCFGOVR_STATE_HAS_OVERRIDES);
 }
@@ -638,19 +644,19 @@ ZTEST(bh_fwtable_ccfgovr, test_equal_seq_prefers_bank_a)
 ZTEST(bh_fwtable_ccfgovr, test_seq_wraparound_newer_wins)
 {
 	uint8_t body_a[16];
-	size_t body_a_len = encode_tdp_limit_override(body_a, sizeof(body_a), 77);
+	size_t body_a_len = encode_vcore_power_limit_override(body_a, sizeof(body_a), 77);
 	struct ccfgovr_bank_hdr hdr_a = {.magic = CCFGOVR_MAGIC, .seq = 0xFFFFFFFEU};
 
 	write_bank(BANK_A_ADDR, &hdr_a, body_a, body_a_len);
 
 	uint8_t body_b[16];
-	size_t body_b_len = encode_tdp_limit_override(body_b, sizeof(body_b), 88);
+	size_t body_b_len = encode_vcore_power_limit_override(body_b, sizeof(body_b), 88);
 	struct ccfgovr_bank_hdr hdr_b = {.magic = CCFGOVR_MAGIC, .seq = 0};
 
 	write_bank(BANK_B_ADDR, &hdr_b, body_b, body_b_len);
 
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit, 88U,
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit, 88U,
 		      "seq 0 must be newer than seq 0xFFFFFFFE");
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_seq(fwtable_dev), 0U);
 	zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev),
@@ -664,7 +670,7 @@ ZTEST(bh_fwtable_ccfgovr, test_implausible_headers_rejected)
 {
 	static uint8_t big_body[CCFGOVR_DECODE_BODY_MAX + 4U];
 	uint8_t body[16];
-	size_t body_len = encode_tdp_limit_override(body, sizeof(body), 140U);
+	size_t body_len = encode_vcore_power_limit_override(body, sizeof(body), 140U);
 	const struct {
 		const char *what;
 		struct ccfgovr_bank_hdr hdr;
@@ -692,8 +698,10 @@ ZTEST(bh_fwtable_ccfgovr, test_implausible_headers_rejected)
 		write_bank(BANK_A_ADDR, &hdr, cases[i].body, cases[i].body_len);
 
 		tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
-		zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit,
-			      DEFAULT_TDP_LIMIT, "%s: override must not be applied", cases[i].what);
+		zassert_equal(
+			tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit,
+			DEFAULT_VCORE_POWER_LIMIT, "%s: override must not be applied",
+			cases[i].what);
 		zassert_equal(tt_bh_fwtable_get_ccfgovr_state(fwtable_dev),
 			      CCFGOVR_STATE(EMPTY, EMPTY), "%s: header must be rejected",
 			      cases[i].what);
@@ -754,7 +762,7 @@ ZTEST(bh_fwtable_ccfgovr, test_bypass_cable_fault_override_applies)
  */
 ZTEST(bh_fwtable_ccfgovr, test_reserved_bundle_version_field_ignored)
 {
-	/* fw_bundle_version=0x7F, then chip_limits { tdp_limit=175 }, then terminator */
+	/* fw_bundle_version=0x7F, then chip_limits { vcore_power_limit=175 }, then terminator */
 	const uint8_t body[] = {0x08, 0x7F, 0x12, 0x03, 0x28, 0xAF, 0x01, 0x00};
 	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
 
@@ -763,7 +771,7 @@ ZTEST(bh_fwtable_ccfgovr, test_reserved_bundle_version_field_ignored)
 	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
 	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->fw_bundle_version, 0U,
 		      "override must not be able to set fw_bundle_version");
-	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit, 175U);
+	zassert_equal(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit, 175U);
 }
 
 static void set_every_leaf(FwTableOverride *ovr)

@@ -109,7 +109,7 @@ static struct telemetry_table telemetry_table = {
 		[3] = {TAG_HARVESTING_STATE, TELEM_OFFSET(TAG_HARVESTING_STATE)},
 		[4] = {TAG_UPDATE_TELEM_SPEED, TELEM_OFFSET(TAG_UPDATE_TELEM_SPEED)},
 		[5] = {TAG_VCORE, TELEM_OFFSET(TAG_VCORE)},
-		[6] = {TAG_TDP, TELEM_OFFSET(TAG_TDP)},
+		[6] = {TAG_VCORE_POWER, TELEM_OFFSET(TAG_VCORE_POWER)},
 		[7] = {TAG_TDC, TELEM_OFFSET(TAG_TDC)},
 		[8] = {TAG_VDD_LIMITS, TELEM_OFFSET(TAG_VDD_LIMITS)},
 		[9] = {TAG_THM_LIMIT_SHUTDOWN, TELEM_OFFSET(TAG_THM_LIMIT_SHUTDOWN)},
@@ -162,7 +162,7 @@ static struct telemetry_table telemetry_table = {
 		[56] = {TAG_AICLK_LIMIT_MAX, TELEM_OFFSET(TAG_AICLK_LIMIT_MAX)},
 		[57] = {TAG_TDC_LIMIT_MAX, TELEM_OFFSET(TAG_TDC_LIMIT_MAX)},
 		[58] = {TAG_THM_LIMIT_THROTTLE, TELEM_OFFSET(TAG_THM_LIMIT_THROTTLE)},
-		[59] = {TAG_TDP_LIMIT_MAX, TELEM_OFFSET(TAG_TDP_LIMIT_MAX)},
+		[59] = {TAG_VCORE_POWER_LIMIT_MAX, TELEM_OFFSET(TAG_VCORE_POWER_LIMIT_MAX)},
 		[60] = {TAG_AICLK_ARB_MIN, TELEM_OFFSET(TAG_AICLK_ARB_MIN)},
 		[61] = {TAG_AICLK_ARB_MAX, TELEM_OFFSET(TAG_AICLK_ARB_MAX)},
 		[62] = {TAG_ENABLED_MIN_ARB, TELEM_OFFSET(TAG_ENABLED_MIN_ARB)},
@@ -351,7 +351,7 @@ void telemetry_platform_write_static(uint32_t app_version)
 	telemetry[TAG_THM_LIMIT_SHUTDOWN] = T_J_SHUTDOWN;
 	telemetry[TAG_THM_LIMIT_THROTTLE] = fw_table->chip_limits.thm_limit;
 	telemetry[TAG_TDC_LIMIT_MAX] = fw_table->chip_limits.tdc_limit;
-	telemetry[TAG_TDP_LIMIT_MAX] = fw_table->chip_limits.tdp_limit;
+	telemetry[TAG_VCORE_POWER_LIMIT_MAX] = fw_table->chip_limits.vcore_power_limit;
 
 	/* Get the static values */
 	telemetry[TAG_BOARD_ID_HIGH] = board_id >> 32;
@@ -440,7 +440,7 @@ void telemetry_platform_update(void)
 	telemetry[TAG_VCORE] =
 		telemetry_internal_data
 			.vcore_voltage; /* reported in mV, will be truncated to uint32_t */
-	telemetry[TAG_TDP] =
+	telemetry[TAG_VCORE_POWER] =
 		telemetry_internal_data
 			.vcore_power; /* reported in W, will be truncated to uint32_t */
 	telemetry[TAG_TDC] =

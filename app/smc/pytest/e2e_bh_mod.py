@@ -33,10 +33,10 @@ MCUBOOT_HEADER_ADDR = 0x29E000
 SPI_SECTOR_SIZE = 0x1000
 
 # Telemetry tag numbers, see lib/tenstorrent/fw_common/telemetry.h
-TAG_TDP_LIMIT_MAX = 64
+TAG_VCORE_POWER_LIMIT_MAX = 64
 TAG_KERNEL_THROTTLER = 75
 
-TDP_PATH = "chip_limits.tdp_limit"
+VCORE_POWER_LIMIT_PATH = "chip_limits.tdp_limit"
 
 pytestmark = pytest.mark.skipif(
     not ccfgovr.have_bh_mod(), reason="bh-mod not found (PATH or ~/bh-mod)"
@@ -66,8 +66,8 @@ def _read_telem_raw(asic_id, idx):
         return noc_read32(tlb, *ARC_TILE, table + idx * 4)
 
 
-def _read_tdp(asic_id):
-    return _read_telem(asic_id, TAG_TDP_LIMIT_MAX)
+def _read_vcore_power_limit(asic_id):
+    return _read_telem(asic_id, TAG_VCORE_POWER_LIMIT_MAX)
 
 
 def _eth_speed(board_name):
@@ -170,7 +170,7 @@ def test_ccfgovr_bh_mod(arc_chip_dut, unlaunched_dut, asic_id, board_name):
     """
     Test override parameters persist across tt-flash.
        1) bh-mod rejects an invalid ETH speed and PCIe gen without touching flash
-       2) Override TDP, kernel throttler, ETH speed and PCIe gen via bh-mod
+       2) Override VCORE power, kernel throttler, ETH speed and PCIe gen via bh-mod
        3) Read back to ensure bh-mod write succeeded
        4) Re-flash FW bundle
        5) Read back to ensure the banks were untouched and overrides persisted
@@ -188,9 +188,9 @@ def test_ccfgovr_bh_mod(arc_chip_dut, unlaunched_dut, asic_id, board_name):
         assert rc != 0, f"Expected bh-mod to reject {field}={value}"
     assert ccfgovr.read_banks(asic_id) == banks, "rejected bh-mod set wrote a bank"
 
-    tdp_baseline = _read_tdp(asic_id)
+    vcore_power_limit_baseline = _read_vcore_power_limit(asic_id)
 
-    tdp_target = tdp_baseline - 5
+    vcore_power_limit_target = vcore_power_limit_baseline - 5
     TARGET_STOP_FREQ = 800  # MHz, within [AICLK_FMIN_MIN=200, AICLK_FMIN_MAX=1400]
     kt_expected = 1 | (TARGET_STOP_FREQ << 16)
 
@@ -201,14 +201,14 @@ def test_ccfgovr_bh_mod(arc_chip_dut, unlaunched_dut, asic_id, board_name):
     else:
         links[pcie_path] = 4
     expected = {
-        TDP_PATH: tdp_target,
+        VCORE_POWER_LIMIT_PATH: vcore_power_limit_target,
         "feature_enable.kernel_throttler_at_floor_en": True,
         "chip_limits.kernel_throttler_stop_nops_freq": TARGET_STOP_FREQ,
         **links,
     }
 
     def check_overrides():
-        assert _read_tdp(asic_id) == tdp_target
+        assert _read_vcore_power_limit(asic_id) == vcore_power_limit_target
         assert _read_telem_raw(asic_id, TAG_KERNEL_THROTTLER) == kt_expected
         rows = ccfgovr.bh_mod_get(asic_id, *links)
         for path, value in links.items():
@@ -282,11 +282,19 @@ def test_ccfgovr_banks_alternate(arc_chip_dut, asic_id, board_name):
     Each bh-mod write must land in the bank the firmware is not using, one
     seq ahead, and leave the applied bank in place as the fallback.
     """
-    tdp_baseline = _read_tdp(asic_id)
-    for tdp in (tdp_baseline - 5, tdp_baseline - 10, tdp_baseline - 5):
-        _write(asic_id, board_name, "set", f"{TDP_PATH}={tdp}")
-        assert ccfgovr.active_overrides(asic_id) == {TDP_PATH: tdp}
-        assert _read_tdp(asic_id) == tdp
+    vcore_power_limit_baseline = _read_vcore_power_limit(asic_id)
+    for vcore_power_limit in (
+        vcore_power_limit_baseline - 5,
+        vcore_power_limit_baseline - 10,
+        vcore_power_limit_baseline - 5,
+    ):
+        _write(
+            asic_id, board_name, "set", f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit}"
+        )
+        assert ccfgovr.active_overrides(asic_id) == {
+            VCORE_POWER_LIMIT_PATH: vcore_power_limit
+        }
+        assert _read_vcore_power_limit(asic_id) == vcore_power_limit
 
 
 def _write_all(chips, board_name, *args):
@@ -302,7 +310,7 @@ def _write_all(chips, board_name, *args):
     return expected
 
 
-def _check_all(chips, expected, has_overrides, tdp):
+def _check_all(chips, expected, has_overrides, vcore_power_limit):
     """Check every chip at once so a failure lists all the chips that are off"""
     errors = []
     for c in chips:
@@ -316,8 +324,10 @@ def _check_all(chips, expected, has_overrides, tdp):
             errors.append(
                 f"chip {c}: has_overrides should be {has_overrides}, {status}"
             )
-        elif _read_tdp(c) != tdp[c]:
-            errors.append(f"chip {c}: TdpLimitMax {_read_tdp(c)}, expected {tdp[c]}")
+        elif _read_vcore_power_limit(c) != vcore_power_limit[c]:
+            errors.append(
+                f"chip {c}: VcorePowerLimitMax {_read_vcore_power_limit(c)}, expected {vcore_power_limit[c]}"
+            )
     assert not errors, "\n".join(errors)
 
 
@@ -334,10 +344,12 @@ def test_ccfgovr_all_chips(arc_chip_dut, board_name):
         pytest.skip("single-chip board")
     chips = range(count)
 
-    baselines = {c: _read_tdp(c) for c in chips}
+    baselines = {c: _read_vcore_power_limit(c) for c in chips}
     target = min(baselines.values()) - 5
     try:
-        expected = _write_all(chips, board_name, "set", f"{TDP_PATH}={target}")
+        expected = _write_all(
+            chips, board_name, "set", f"{VCORE_POWER_LIMIT_PATH}={target}"
+        )
         _check_all(chips, expected, True, {c: target for c in chips})
 
         expected = _write_all(chips, board_name, "res", "--all")
@@ -357,11 +369,18 @@ def test_ccfgovr_torn_write_keeps_applied_bank(arc_chip_dut, asic_id, board_name
     whose body does not match its CRC. The firmware must keep the bank it
     had, and the next bh-mod write must replace the torn one.
     """
-    tdp_baseline = _read_tdp(asic_id)
-    status = _write(asic_id, board_name, "set", f"{TDP_PATH}={tdp_baseline - 5}")
+    vcore_power_limit_baseline = _read_vcore_power_limit(asic_id)
+    status = _write(
+        asic_id,
+        board_name,
+        "set",
+        f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit_baseline - 5}",
+    )
 
     bank, seq = _expected_next(status)
-    body = ccfgovr.encode_body({TDP_PATH: tdp_baseline - 10})
+    body = ccfgovr.encode_body(
+        {VCORE_POWER_LIMIT_PATH: vcore_power_limit_baseline - 10}
+    )
     torn = ccfgovr.make_bank(seq, body)[:-4] + b"\xff" * 4
     ccfgovr.write_spi(asic_id, ccfgovr.bank_addrs(asic_id)[bank], torn)
     _reset(asic_id, board_name)
@@ -369,10 +388,15 @@ def test_ccfgovr_torn_write_keeps_applied_bank(arc_chip_dut, asic_id, board_name
     after = _status(asic_id)
     assert (after.bank, after.seq) == (status.bank, status.seq), str(after)
     assert after.bank_state(bank) == ccfgovr.BANK_REJECTED, str(after)
-    assert _read_tdp(asic_id) == tdp_baseline - 5
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit_baseline - 5
 
-    _write(asic_id, board_name, "set", f"{TDP_PATH}={tdp_baseline - 15}")
-    assert _read_tdp(asic_id) == tdp_baseline - 15
+    _write(
+        asic_id,
+        board_name,
+        "set",
+        f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit_baseline - 15}",
+    )
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit_baseline - 15
 
 
 @pytest.mark.stress
@@ -381,9 +405,19 @@ def test_ccfgovr_corrupt_bank_falls_back(arc_chip_dut, asic_id, board_name):
     If the applied bank is corrupted, the firmware must fall back to the
     other bank, which holds the override written before it.
     """
-    tdp_baseline = _read_tdp(asic_id)
-    first = _write(asic_id, board_name, "set", f"{TDP_PATH}={tdp_baseline - 5}")
-    second = _write(asic_id, board_name, "set", f"{TDP_PATH}={tdp_baseline - 10}")
+    vcore_power_limit_baseline = _read_vcore_power_limit(asic_id)
+    first = _write(
+        asic_id,
+        board_name,
+        "set",
+        f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit_baseline - 5}",
+    )
+    second = _write(
+        asic_id,
+        board_name,
+        "set",
+        f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit_baseline - 10}",
+    )
 
     _corrupt_cksum(asic_id, second.bank)
     _reset(asic_id, board_name)
@@ -391,7 +425,7 @@ def test_ccfgovr_corrupt_bank_falls_back(arc_chip_dut, asic_id, board_name):
     after = _status(asic_id)
     assert (after.bank, after.seq) == (first.bank, first.seq), str(after)
     assert after.bank_state(second.bank) == ccfgovr.BANK_REJECTED, str(after)
-    assert _read_tdp(asic_id) == tdp_baseline - 5
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit_baseline - 5
 
 
 @pytest.mark.stress
@@ -403,10 +437,15 @@ def test_ccfgovr_corrupt_empty_bank_resurrects_override(
     one, so corrupting the empty bank brings the older override back. This
     pins down that behaviour.
     """
-    tdp_baseline = _read_tdp(asic_id)
-    first = _write(asic_id, board_name, "set", f"{TDP_PATH}={tdp_baseline - 5}")
+    vcore_power_limit_baseline = _read_vcore_power_limit(asic_id)
+    first = _write(
+        asic_id,
+        board_name,
+        "set",
+        f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit_baseline - 5}",
+    )
     cleared = _write(asic_id, board_name, "res", "--all")
-    assert _read_tdp(asic_id) == tdp_baseline
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit_baseline
 
     assert not cleared.has_overrides, str(cleared)
 
@@ -416,7 +455,7 @@ def test_ccfgovr_corrupt_empty_bank_resurrects_override(
     after = _status(asic_id)
     assert (after.bank, after.seq) == (first.bank, first.seq), str(after)
     assert after.has_overrides, str(after)
-    assert _read_tdp(asic_id) == tdp_baseline - 5
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit_baseline - 5
 
 
 def _check_kt_stop_freq_ignored(asic_id, value):
@@ -427,18 +466,18 @@ def _check_kt_enabled(asic_id, value):
     assert _read_telem_raw(asic_id, TAG_KERNEL_THROTTLER) & 1
 
 
-def _check_tdp_reported(asic_id, value):
+def _check_vcore_power_limit_reported(asic_id, value):
     # Telemetry reports the table value as is; the throttler clamps its
     # copy to [50, 500] W
-    assert _read_tdp(asic_id) == value
+    assert _read_vcore_power_limit(asic_id) == value
 
 
 OUT_OF_RANGE = [
     # InitVoltagePPM clamps vdd_min to [650, 900] mV
     ("chip_limits.vdd_min", 0, None),
     ("chip_limits.vdd_min", 0xFFFFFFFF, None),
-    ("chip_limits.tdp_limit", 0, _check_tdp_reported),
-    ("chip_limits.tdp_limit", 0xFFFFFFFF, _check_tdp_reported),
+    ("chip_limits.tdp_limit", 0, _check_vcore_power_limit_reported),
+    ("chip_limits.tdp_limit", 0xFFFFFFFF, _check_vcore_power_limit_reported),
     ("chip_limits.max_tdp_limit", 0, None),
     ("chip_limits.max_tdp_limit", 0xFFFFFFFF, None),
     ("chip_limits.kernel_throttler_stop_nops_freq", 1, _check_kt_stop_freq_ignored),
@@ -458,7 +497,7 @@ def _out_of_range_test(asic_id, board_name, path, value, check=None):
     Write a value bh-mod would refuse straight to SPI, then check ARC boots
     with it applied and bh-mod can clear it again
     """
-    tdp_baseline = _read_tdp(asic_id)
+    vcore_power_limit_baseline = _read_vcore_power_limit(asic_id)
     bank = _inject(asic_id, ccfgovr.encode_body({path: value}))
     _reset(asic_id, board_name)
 
@@ -470,7 +509,7 @@ def _out_of_range_test(asic_id, board_name, path, value, check=None):
 
     status = _write(asic_id, board_name, "res", "--all")
     assert not status.has_overrides, str(status)
-    assert _read_tdp(asic_id) == tdp_baseline
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit_baseline
 
 
 @pytest.mark.stress
@@ -511,8 +550,13 @@ def test_ccfgovr_cleared_from_recovery(
         # recovery for tt-flash to accept it, see test_mcuboot
         pytest.skip("multi-chip board")
 
-    tdp_baseline = _read_tdp(asic_id)
-    _write(asic_id, board_name, "set", f"{TDP_PATH}={tdp_baseline - 5}")
+    vcore_power_limit_baseline = _read_vcore_power_limit(asic_id)
+    _write(
+        asic_id,
+        board_name,
+        "set",
+        f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit_baseline - 5}",
+    )
 
     ccfgovr.write_spi(asic_id, MCUBOOT_HEADER_ADDR, b"\xff" * SPI_SECTOR_SIZE)
     try:
@@ -532,7 +576,7 @@ def test_ccfgovr_cleared_from_recovery(
 
     status = _status(asic_id)
     assert not status.has_overrides, str(status)
-    assert _read_tdp(asic_id) == tdp_baseline
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit_baseline
 
 
 @pytest.mark.stress
@@ -544,8 +588,13 @@ def test_ccfgovr_survives_dmc_reset(arc_chip_dut, asic_id, board_name):
     if board_name is not None and _skip_boards(board_name):
         pytest.skip("no STLink for an OpenOCD dirty reset on this board")
 
-    tdp_target = _read_tdp(asic_id) - 5
-    status = _write(asic_id, board_name, "set", f"{TDP_PATH}={tdp_target}")
+    vcore_power_limit_target = _read_vcore_power_limit(asic_id) - 5
+    status = _write(
+        asic_id,
+        board_name,
+        "set",
+        f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit_target}",
+    )
     banks = ccfgovr.read_banks(asic_id)
 
     if not dirty_reset_test():
@@ -556,42 +605,45 @@ def test_ccfgovr_survives_dmc_reset(arc_chip_dut, asic_id, board_name):
 
     assert ccfgovr.read_banks(asic_id) == banks
     assert _status(asic_id) == status
-    assert _read_tdp(asic_id) == tdp_target
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit_target
 
 
-def _set_overrides(asic_id, board_name, tdp, speed):
+def _set_overrides(asic_id, board_name, vcore_power_limit, speed):
     """
-    Write the TDP and ETH speed overrides in one bh-mod call, reset the chip
+    Write the VCORE power and ETH speed overrides in one bh-mod call, reset the chip
     with tt-smi, then check ARC came back with both applied.
     """
     _write(
         asic_id,
         board_name,
         "set",
-        f"{TDP_PATH}={tdp}",
+        f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit}",
         f"eth_property_table.eth_speed_override={speed}",
     )
     assert ccfgovr.active_overrides(asic_id) == {
-        TDP_PATH: tdp,
+        VCORE_POWER_LIMIT_PATH: vcore_power_limit,
         "eth_property_table.eth_speed_override": speed,
     }
-    assert _read_tdp(asic_id) == tdp
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit
 
 
 @pytest.mark.stress
 def test_bh_mod_override_stress(arc_chip_dut, asic_id, board_name):
     """
-    Write alternating TDP limit and ETH speed overrides with bh-mod repeatedly,
+    Write alternating VCORE power limit and ETH speed overrides with bh-mod repeatedly,
     and check that ARC comes back with both applied after every write.
     """
-    tdp_baseline = _read_tdp(asic_id)
-    tdp_targets = (tdp_baseline - 5, tdp_baseline - 10)
+    vcore_power_limit_baseline = _read_vcore_power_limit(asic_id)
+    vcore_power_limit_targets = (
+        vcore_power_limit_baseline - 5,
+        vcore_power_limit_baseline - 10,
+    )
     speed = _eth_speed(board_name)
 
     fail_count = 0
     for i in range(TEST_ITERATIONS):
         try:
-            _set_overrides(asic_id, board_name, tdp_targets[i % 2], speed)
+            _set_overrides(asic_id, board_name, vcore_power_limit_targets[i % 2], speed)
         except Exception as e:
             logger.error(f"Failed iteration {i}: {e!r}")
             fail_count += 1
@@ -607,14 +659,20 @@ RELEASE_URL = (
 
 @pytest.mark.stress
 @pytest.mark.parametrize(
-    "version,applies_tdp",
+    "version,applies_vcore_power_limit",
     [
         ("19.10.0", False),  # predates ccfgovr
-        ("19.16.0", True),  # has ccfgovr, but not max_tdp_limit
+        ("19.16.0", True),  # has ccfgovr, but not max_vcore_power_limit
     ],
 )
 def test_ccfgovr_across_downgrade(
-    arc_chip_dut, unlaunched_dut, tmp_path, asic_id, board_name, version, applies_tdp
+    arc_chip_dut,
+    unlaunched_dut,
+    tmp_path,
+    asic_id,
+    board_name,
+    version,
+    applies_vcore_power_limit,
 ):
     """
     Downgrade with overrides set, then upgrade back. tt-flash must leave the
@@ -625,13 +683,13 @@ def test_ccfgovr_across_downgrade(
     if board_name is None:
         pytest.skip("requires --board")
 
-    tdp_target = _read_tdp(asic_id) - 5
+    vcore_power_limit_target = _read_vcore_power_limit(asic_id) - 5
     status = _write(
         asic_id,
         board_name,
         "set",
-        f"{TDP_PATH}={tdp_target}",
-        f"chip_limits.max_tdp_limit={tdp_target + 10}",
+        f"{VCORE_POWER_LIMIT_PATH}={vcore_power_limit_target}",
+        f"chip_limits.max_tdp_limit={vcore_power_limit_target + 10}",
     )
     # Older firmware has no ccfgovr boot-fs entries to look the banks up by
     addrs = ccfgovr.bank_addrs(asic_id)
@@ -649,13 +707,20 @@ def test_ccfgovr_across_downgrade(
     wait_arc_boot(asic_id, timeout=60)
 
     assert _raw_banks(asic_id, addrs) == banks, f"flashing {version} modified the banks"
-    tdp = _read_tdp(asic_id)
-    logger.info("TdpLimitMax on %s with tdp_limit=%d set: %d", version, tdp_target, tdp)
-    if applies_tdp:
-        assert tdp == tdp_target, f"{version} did not apply the override"
+    vcore_power_limit = _read_vcore_power_limit(asic_id)
+    logger.info(
+        "VcorePowerLimitMax on %s with vcore_power_limit=%d set: %d",
+        version,
+        vcore_power_limit_target,
+        vcore_power_limit,
+    )
+    if applies_vcore_power_limit:
+        assert vcore_power_limit == vcore_power_limit_target, (
+            f"{version} did not apply the override"
+        )
 
     _prepare_and_launch_dut(unlaunched_dut, board_name=board_name, asic_id=asic_id)
 
     assert _raw_banks(asic_id, addrs) == banks, "upgrading modified the banks"
     assert _status(asic_id) == status
-    assert _read_tdp(asic_id) == tdp_target
+    assert _read_vcore_power_limit(asic_id) == vcore_power_limit_target

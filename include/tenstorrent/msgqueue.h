@@ -806,20 +806,20 @@ struct read_vm_rqst {
 	uint32_t sensor_id;
 };
 
-/** @brief Host request to set the TDP limit
- * @details Messages of this type are processed by @ref set_tdp_limit_handler
+/** @brief Host request to set the VCORE power limit
+ * @details Messages of this type are processed by @ref set_vcore_power_limit_handler
  */
-struct set_tdp_limit_rqst {
-	/** @brief The command code corresponding to @ref TT_SMC_MSG_SET_TDP_LIMIT */
+struct set_vcore_power_limit_rqst {
+	/** @brief The command code corresponding to @ref TT_SMC_MSG_SET_VCORE_POWER_LIMIT */
 	uint8_t command_code;
 
 	/** @brief Three bytes of padding */
 	uint8_t pad[3];
 
-	/** @brief The TDP limit to set in watts */
-	uint32_t tdp_limit;
+	/** @brief The VCORE power limit to set in watts */
+	uint32_t vcore_power_limit;
 
-	/** @brief Restore the TDP limit to the default value */
+	/** @brief Restore the VCORE power limit to the default value */
 	uint8_t restore_default: 1;
 };
 
@@ -1195,8 +1195,8 @@ union request {
 	/** @brief A process detector read request */
 	struct read_pd_rqst read_pd;
 
-	/** @brief A set TDP limit request */
-	struct set_tdp_limit_rqst set_tdp_limit;
+	/** @brief A set VCORE power limit request */
+	struct set_vcore_power_limit_rqst set_vcore_power_limit;
 
 	/** @brief An EEPROM read or write request */
 	struct eeprom_rqst eeprom;

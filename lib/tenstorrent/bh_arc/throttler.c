@@ -45,7 +45,7 @@ LOG_MODULE_REGISTER(throttler);
 static const struct device *const fwtable_dev = DEVICE_DT_GET(DT_NODELABEL(fwtable));
 
 typedef enum {
-	kThrottlerTDP,
+	kThrottlerVcorePower,
 	kThrottlerFastTDC,
 	kThrottlerTDC,
 	kThrottlerThm,
@@ -64,7 +64,7 @@ typedef struct {
 /* They are passed in from the FW table in SPI */
 /* clang-format off */
 static const ThrottlerLimitRange throttler_limit_ranges[kThrottlerCount] = {
-	[kThrottlerTDP]		= { .min = 50, .max = 500, },
+	[kThrottlerVcorePower]		= { .min = 50, .max = 500, },
 	[kThrottlerFastTDC]	= { .min = 50, .max = 500, },
 	[kThrottlerTDC]		= { .min = 50, .max = 400, },
 	[kThrottlerThm]		= { .min = 50, .max = 100, },
@@ -93,8 +93,8 @@ typedef struct {
 
 /* clang-format off */
 static Throttler throttler[kThrottlerCount] = {
-	[kThrottlerTDP] = {
-			.arb_max = aiclk_arb_max_tdp,
+	[kThrottlerVcorePower] = {
+			.arb_max = aiclk_arb_max_vcore_power,
 			.params = {
 					.alpha_filter = 1.0,
 					.p_gain = 0.015,
@@ -260,8 +260,8 @@ void InitThrottlers(void)
 					       ->feature_enable.kernel_throttler_at_floor_en,
 				       kernel_throttler_stop_nops_freq);
 
-	SetThrottlerLimit(kThrottlerTDP,
-			  tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit);
+	SetThrottlerLimit(kThrottlerVcorePower,
+			  tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit);
 	SetThrottlerLimit(kThrottlerFastTDC,
 			  tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdc_fast_limit);
 	SetThrottlerLimit(kThrottlerTDC,
@@ -276,7 +276,7 @@ void InitThrottlers(void)
 
 	InitKernelThrottling();
 
-	EnableArbMax(throttler[kThrottlerTDP].arb_max, !doppler);
+	EnableArbMax(throttler[kThrottlerVcorePower].arb_max, !doppler);
 	EnableArbMax(throttler[kThrottlerFastTDC].arb_max, !doppler);
 	EnableArbMax(throttler[kThrottlerTDC].arb_max, !doppler);
 	EnableArbMax(throttler[kThrottlerBoardPower].arb_max, !doppler);
@@ -400,7 +400,7 @@ static void UpdateDoppler(const TelemetryInternalData *telemetry)
  * The stop frequency comes from kernel_throttler_stop_nops_freq. When that
  * value is 0, FW falls back to the effective minimum arbiter frequency.
  */
-static void UpdateKernelThrottler(float current_power, float tdp_limit)
+static void UpdateKernelThrottler(float current_power, float vcore_power_limit)
 {
 	telemetry_feature_flags_bits_0_t active_config = GetActiveFeatures();
 	bool start_nops = false;
@@ -408,7 +408,7 @@ static void UpdateKernelThrottler(float current_power, float tdp_limit)
 	enum aiclk_arb_min arb;
 
 	if (active_config.kernel_nops_at_aiclk_fmin) {
-		start_nops = GetAiclkTarg() == GetAiclkFmin() && current_power > tdp_limit;
+		start_nops = GetAiclkTarg() == GetAiclkFmin() && current_power > vcore_power_limit;
 
 		uint32_t stop_freq = kernel_throttler_stop_nops_freq;
 
@@ -416,7 +416,7 @@ static void UpdateKernelThrottler(float current_power, float tdp_limit)
 			stop_freq = get_aiclk_effective_arb_min(&arb);
 		}
 
-		stop_nops = GetAiclkTarg() >= stop_freq && current_power < tdp_limit;
+		stop_nops = GetAiclkTarg() >= stop_freq && current_power < vcore_power_limit;
 	}
 
 	bool new_kernel_nops_enabled = ((kernel_nops_enabled || start_nops) && !stop_nops);
@@ -436,15 +436,15 @@ void CalculateThrottlers(void)
 	if (DopplerActive()) {
 		UpdateDoppler(&telemetry_internal_data);
 	} else {
-		UpdateThrottler(kThrottlerTDP, telemetry_internal_data.vcore_power);
+		UpdateThrottler(kThrottlerVcorePower, telemetry_internal_data.vcore_power);
 		UpdateThrottler(kThrottlerFastTDC, telemetry_internal_data.vcore_current);
 		UpdateThrottler(kThrottlerTDC, telemetry_internal_data.vcore_current);
 		UpdateThrottler(kThrottlerBoardPower, GetInputPower());
 
 		float current_power = telemetry_internal_data.vcore_power;
-		float tdp_limit = throttler[kThrottlerTDP].limit;
+		float vcore_power_limit = throttler[kThrottlerVcorePower].limit;
 
-		UpdateKernelThrottler(current_power, tdp_limit);
+		UpdateKernelThrottler(current_power, vcore_power_limit);
 	}
 
 	UpdateThrottler(kThrottlerThm, telemetry_internal_data.asic_temperature);
@@ -523,30 +523,33 @@ int32_t Dm2CmSetBoardPowerLimit(const uint8_t *data, uint8_t size)
 	return 0;
 }
 
-static uint8_t set_tdp_limit_handler(const union request *request, struct response *response)
+static uint8_t set_vcore_power_limit_handler(const union request *request,
+					     struct response *response)
 {
-	float default_tdp_limit = get_throttler_clamped_limit(
-		kThrottlerTDP, tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.tdp_limit);
-	float max_tdp_limit =
-		CLAMP(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.max_tdp_limit,
-		      default_tdp_limit, throttler_limit_ranges[kThrottlerTDP].max);
-	float new_tdp_limit;
+	float default_vcore_power_limit = get_throttler_clamped_limit(
+		kThrottlerVcorePower,
+		tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.vcore_power_limit);
+	float max_vcore_power_limit =
+		CLAMP(tt_bh_fwtable_get_fw_table(fwtable_dev)->chip_limits.max_vcore_power_limit,
+		      default_vcore_power_limit, throttler_limit_ranges[kThrottlerVcorePower].max);
+	float new_vcore_power_limit;
 
-	if (request->set_tdp_limit.restore_default) {
-		new_tdp_limit = default_tdp_limit;
+	if (request->set_vcore_power_limit.restore_default) {
+		new_vcore_power_limit = default_vcore_power_limit;
 	} else {
-		new_tdp_limit = request->set_tdp_limit.tdp_limit;
+		new_vcore_power_limit = request->set_vcore_power_limit.vcore_power_limit;
 	}
 
-	/* Return an error if the new TDP limit is outside of the valid range */
-	if (new_tdp_limit > max_tdp_limit) {
+	/* Return an error if the new VCORE power limit is outside of the valid range */
+	if (new_vcore_power_limit > max_vcore_power_limit) {
 		return 1;
-	} else if (get_throttler_clamped_limit(kThrottlerTDP, new_tdp_limit) != new_tdp_limit) {
+	} else if (get_throttler_clamped_limit(kThrottlerVcorePower, new_vcore_power_limit) !=
+		   new_vcore_power_limit) {
 		return 1;
 	}
 
-	SetThrottlerLimit(kThrottlerTDP, new_tdp_limit);
-	UpdateTelemetryTdpLimit(throttler[kThrottlerTDP].limit);
+	SetThrottlerLimit(kThrottlerVcorePower, new_vcore_power_limit);
+	UpdateTelemetryVcorePowerLimit(throttler[kThrottlerVcorePower].limit);
 
 	return 0;
 }
@@ -599,4 +602,4 @@ uint32_t GetNOPOnDuration(uint32_t window_ms)
 	return duration;
 }
 
-REGISTER_MESSAGE(TT_SMC_MSG_SET_TDP_LIMIT, set_tdp_limit_handler);
+REGISTER_MESSAGE(TT_SMC_MSG_SET_VCORE_POWER_LIMIT, set_vcore_power_limit_handler);

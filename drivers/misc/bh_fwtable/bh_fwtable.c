@@ -443,16 +443,18 @@ void tt_bh_fwtable_apply_ccfgovr(const struct device *dev)
 			data->fw_table.chip_limits.vdd_min = ovr.chip_limits.vdd_min;
 		}
 
-		if (ovr.has_chip_limits && ovr.chip_limits.has_tdp_limit) {
-			LOG_INF("CCFGOVR override: chip_limits.tdp_limit = %u",
-				ovr.chip_limits.tdp_limit);
-			data->fw_table.chip_limits.tdp_limit = ovr.chip_limits.tdp_limit;
+		if (ovr.has_chip_limits && ovr.chip_limits.has_vcore_power_limit) {
+			LOG_INF("CCFGOVR override: chip_limits.vcore_power_limit = %u",
+				ovr.chip_limits.vcore_power_limit);
+			data->fw_table.chip_limits.vcore_power_limit =
+				ovr.chip_limits.vcore_power_limit;
 		}
 
-		if (ovr.has_chip_limits && ovr.chip_limits.has_max_tdp_limit) {
-			LOG_INF("CCFGOVR override: chip_limits.max_tdp_limit = %u",
-				ovr.chip_limits.max_tdp_limit);
-			data->fw_table.chip_limits.max_tdp_limit = ovr.chip_limits.max_tdp_limit;
+		if (ovr.has_chip_limits && ovr.chip_limits.has_max_vcore_power_limit) {
+			LOG_INF("CCFGOVR override: chip_limits.max_vcore_power_limit = %u",
+				ovr.chip_limits.max_vcore_power_limit);
+			data->fw_table.chip_limits.max_vcore_power_limit =
+				ovr.chip_limits.max_vcore_power_limit;
 		}
 
 		if (ovr.has_chip_limits && ovr.chip_limits.has_kernel_throttler_stop_nops_freq) {

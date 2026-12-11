@@ -26,7 +26,7 @@ struct board_expected {
 	uint32_t asic_fmin;
 	uint32_t vdd_max;
 	uint32_t vdd_min;
-	uint32_t tdp_limit;
+	uint32_t vcore_power_limit;
 };
 
 static const struct board_expected exp_p150a = {
@@ -37,7 +37,7 @@ static const struct board_expected exp_p150a = {
 	.asic_fmin = 800,
 	.vdd_max = 900,
 	.vdd_min = 700,
-	.tdp_limit = 150,
+	.vcore_power_limit = 150,
 };
 
 static const struct board_expected exp_p150 = {
@@ -48,7 +48,7 @@ static const struct board_expected exp_p150 = {
 	.asic_fmin = 800,
 	.vdd_max = 900,
 	.vdd_min = 700,
-	.tdp_limit = 150,
+	.vcore_power_limit = 150,
 };
 
 static const struct board_expected exp_p150c = {
@@ -59,7 +59,7 @@ static const struct board_expected exp_p150c = {
 	.asic_fmin = 800,
 	.vdd_max = 900,
 	.vdd_min = 700,
-	.tdp_limit = 500,
+	.vcore_power_limit = 500,
 };
 
 static const struct board_expected exp_p100a = {
@@ -70,7 +70,7 @@ static const struct board_expected exp_p100a = {
 	.asic_fmin = 800,
 	.vdd_max = 900,
 	.vdd_min = 700,
-	.tdp_limit = 150,
+	.vcore_power_limit = 150,
 };
 
 static const struct board_expected exp_p300a = {
@@ -81,7 +81,7 @@ static const struct board_expected exp_p300a = {
 	.asic_fmin = 800,
 	.vdd_max = 900,
 	.vdd_min = 700,
-	.tdp_limit = 86,
+	.vcore_power_limit = 86,
 };
 
 static const struct board_expected exp_p300b = {
@@ -92,7 +92,7 @@ static const struct board_expected exp_p300b = {
 	.asic_fmin = 800,
 	.vdd_max = 900,
 	.vdd_min = 700,
-	.tdp_limit = 94,
+	.vcore_power_limit = 94,
 };
 
 static const struct board_expected exp_p300c = {
@@ -103,7 +103,7 @@ static const struct board_expected exp_p300c = {
 	.asic_fmin = 800,
 	.vdd_max = 900,
 	.vdd_min = 700,
-	.tdp_limit = 125,
+	.vcore_power_limit = 125,
 };
 
 /* Lookup table — order doesn't matter, the resolver scans linearly. */
@@ -200,9 +200,9 @@ ZTEST(bh_fwtable_sim, test_fw_table_loaded)
 	zassert_equal(fw->chip_limits.vdd_min, expected->vdd_min,
 		      "[%s] vdd_min: expected %u, got %u", expected->name, expected->vdd_min,
 		      fw->chip_limits.vdd_min);
-	zassert_equal(fw->chip_limits.tdp_limit, expected->tdp_limit,
-		      "[%s] tdp_limit: expected %u, got %u", expected->name, expected->tdp_limit,
-		      fw->chip_limits.tdp_limit);
+	zassert_equal(fw->chip_limits.vcore_power_limit, expected->vcore_power_limit,
+		      "[%s] vcore_power_limit: expected %u, got %u", expected->name,
+		      expected->vcore_power_limit, fw->chip_limits.vcore_power_limit);
 
 	TC_PRINT("[%s] asic_fmax = %u, asic_fmin = %u\n", expected->name, fw->chip_limits.asic_fmax,
 		 fw->chip_limits.asic_fmin);

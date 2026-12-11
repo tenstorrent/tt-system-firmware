@@ -186,8 +186,8 @@ ZTEST(aiclk_ppm, test_arb_lowest_max)
 	SetAiclkArbMax(aiclk_arb_max_fmax, fmax - 100);
 	EnableArbMax(aiclk_arb_max_fmax, true);
 
-	SetAiclkArbMax(aiclk_arb_max_tdp, fmax - 200);
-	EnableArbMax(aiclk_arb_max_tdp, true);
+	SetAiclkArbMax(aiclk_arb_max_vcore_power, fmax - 200);
+	EnableArbMax(aiclk_arb_max_vcore_power, true);
 
 	SetAiclkArbMax(aiclk_arb_max_thm, fmax - 150);
 	EnableArbMax(aiclk_arb_max_thm, true);
@@ -198,8 +198,8 @@ ZTEST(aiclk_ppm, test_arb_lowest_max)
 	targ_freq = GetAiclkTarg();
 
 	zexpect_equal(expected_max, get_aiclk_effective_arb_max(&effective_max_arb));
-	zexpect_equal(aiclk_arb_max_tdp, effective_max_arb,
-		      "Expected TDP arbiter (200 MHz reduction) to be effective max");
+	zexpect_equal(aiclk_arb_max_vcore_power, effective_max_arb,
+		      "Expected VCORE power arbiter (200 MHz reduction) to be effective max");
 	zassert_equal(targ_freq, expected_max,
 		      "Target frequency (%d) should be equal to lowest max arbiter (%d)", targ_freq,
 		      expected_max);
@@ -220,8 +220,8 @@ ZTEST(aiclk_ppm, test_arb_lowest_max_fractional)
 	SetAiclkArbMax(aiclk_arb_max_fmax, fmax - 100);
 	EnableArbMax(aiclk_arb_max_fmax, true);
 
-	SetAiclkArbMax(aiclk_arb_max_tdp, fmax - 200.1F);
-	EnableArbMax(aiclk_arb_max_tdp, true);
+	SetAiclkArbMax(aiclk_arb_max_vcore_power, fmax - 200.1F);
+	EnableArbMax(aiclk_arb_max_vcore_power, true);
 
 	SetAiclkArbMax(aiclk_arb_max_thm, fmax - 150);
 	EnableArbMax(aiclk_arb_max_thm, true);
@@ -232,8 +232,8 @@ ZTEST(aiclk_ppm, test_arb_lowest_max_fractional)
 	targ_freq = GetAiclkTarg();
 
 	zexpect_equal(expected_max, get_aiclk_effective_arb_max(&effective_max_arb));
-	zexpect_equal(aiclk_arb_max_tdp, effective_max_arb,
-		      "Expected TDP arbiter (200 MHz reduction) to be effective max");
+	zexpect_equal(aiclk_arb_max_vcore_power, effective_max_arb,
+		      "Expected VCORE power arbiter (200 MHz reduction) to be effective max");
 	zassert_equal(targ_freq, expected_max,
 		      "Target frequency (%d) should be equal to lowest max arbiter (%d)", targ_freq,
 		      expected_max);
@@ -386,24 +386,24 @@ ZTEST(aiclk_ppm, test_enabled_arb_max_bitmask)
 		      "Bitmask should have bit %d set when aiclk_arb_max_fmax is enabled",
 		      aiclk_arb_max_fmax);
 
-	/* Enable aiclk_arb_max_tdp and aiclk_arb_max_thm as well */
-	EnableArbMax(aiclk_arb_max_tdp, true);
+	/* Enable aiclk_arb_max_vcore_power and aiclk_arb_max_thm as well */
+	EnableArbMax(aiclk_arb_max_vcore_power, true);
 	EnableArbMax(aiclk_arb_max_thm, true);
 	bitmask = get_enabled_arb_max_bitmask();
-	uint32_t expected =
-		(1 << aiclk_arb_max_fmax) | (1 << aiclk_arb_max_tdp) | (1 << aiclk_arb_max_thm);
+	uint32_t expected = (1 << aiclk_arb_max_fmax) | (1 << aiclk_arb_max_vcore_power) |
+			    (1 << aiclk_arb_max_thm);
 	zassert_equal(bitmask, expected,
 		      "Bitmask (0x%x) should have bits %d, %d, and %d set (0x%x)", bitmask,
-		      aiclk_arb_max_fmax, aiclk_arb_max_tdp, aiclk_arb_max_thm, expected);
+		      aiclk_arb_max_fmax, aiclk_arb_max_vcore_power, aiclk_arb_max_thm, expected);
 
-	/* Disable aiclk_arb_max_tdp */
-	EnableArbMax(aiclk_arb_max_tdp, false);
+	/* Disable aiclk_arb_max_vcore_power */
+	EnableArbMax(aiclk_arb_max_vcore_power, false);
 	bitmask = get_enabled_arb_max_bitmask();
 	expected = (1 << aiclk_arb_max_fmax) | (1 << aiclk_arb_max_thm);
-	zassert_equal(
-		bitmask, expected,
-		"Bitmask (0x%x) should have only bits %d and %d set (0x%x) after disabling TDP",
-		bitmask, aiclk_arb_max_fmax, aiclk_arb_max_thm, expected);
+	zassert_equal(bitmask, expected,
+		      "Bitmask (0x%x) should have only bits %d and %d set (0x%x) after disabling "
+		      "VCORE power",
+		      bitmask, aiclk_arb_max_fmax, aiclk_arb_max_thm, expected);
 
 	/* Enable all max arbiters */
 	for (int i = 0; i < aiclk_arb_max_count; i++) {
@@ -424,7 +424,7 @@ ZTEST(aiclk_ppm, test_arb_bitmask_independent)
 
 	/* Enable some min and max arbiters independently and verify they don't interfere */
 	EnableArbMin(aiclk_arb_min_fmin, true);
-	EnableArbMax(aiclk_arb_max_tdp, true);
+	EnableArbMax(aiclk_arb_max_vcore_power, true);
 	EnableArbMax(aiclk_arb_max_thm, true);
 
 	min_bitmask = get_enabled_arb_min_bitmask();
@@ -432,7 +432,7 @@ ZTEST(aiclk_ppm, test_arb_bitmask_independent)
 
 	zassert_equal(min_bitmask, (1 << aiclk_arb_min_fmin),
 		      "Min bitmask should only reflect min arbiters");
-	zassert_equal(max_bitmask, (1 << aiclk_arb_max_tdp) | (1 << aiclk_arb_max_thm),
+	zassert_equal(max_bitmask, (1 << aiclk_arb_max_vcore_power) | (1 << aiclk_arb_max_thm),
 		      "Max bitmask should only reflect max arbiters");
 }
 
