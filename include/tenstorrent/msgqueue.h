@@ -408,6 +408,85 @@ struct debug_noc_translation_rqst {
 	uint8_t skip_eth_hi;
 };
 
+/** @brief Operations for @ref TT_SMC_MSG_NOC_TRANSACTION */
+enum noc_transaction_op {
+	/** @brief Read one 32-bit word from the target and return it */
+	NOC_TRANSACTION_OP_READ32 = 0,
+	/** @brief Write one 32-bit word to the target */
+	NOC_TRANSACTION_OP_WRITE32 = 1,
+};
+
+/** @brief Host request for an ARC-originated NOC transaction
+ *
+ * @details Messages of this type are processed by @ref noc_transaction_handler.
+ *
+ * The ARC tile reaches the NOC through the NOC2AXI bridge rather than through
+ * the Tensix-style NIU request-initiator registers, so this request is served
+ * by programming a NOC2AXI TLB window at the target and then doing an ordinary
+ * load or store through it. Its purpose is NOC coverage testing: the ARC tile's
+ * NIU master half originates no traffic of its own during normal operation, so
+ * without this message it cannot be exercised.
+ *
+ * Coordinates are **pre-translation** ("logical") NOC coordinates, which is
+ * what a NOC2AXI TLB consumes. They equal NOC0 coordinates only while ARC's own
+ * NOC ID translation is disabled or identity; when translation is enabled the
+ * caller is responsible for converting from NOC0 to logical. The pre-translation
+ * coordinate space is 5 bits, so valid values are 0..31.
+ *
+ * @warning A read targeting a tile that does not respond -- one that is
+ *          clock-gated, held in reset, or has no responder at the chosen
+ *          address -- stalls the issuing load indefinitely. ARC is single-core
+ *          and there is no bus timeout, so this wedges the whole firmware,
+ *          including telemetry and this message queue. Recovery then depends
+ *          entirely on the watchdog, which is armed only if the host has sent
+ *          @ref TT_SMC_MSG_SET_WDT_TIMEOUT. Arm it before issuing reads.
+ *          Writes are posted and do not carry this risk.
+ *
+ * On success, response data[0] = 0 and, for @ref NOC_TRANSACTION_OP_READ32,
+ * data[1] holds the word read (the last word read when @ref count > 1).
+ * Returns EINVAL for an unknown op, a NOC ring other than 0 or 1, a coordinate
+ * outside 0..31, or a misaligned address.
+ */
+struct noc_transaction_rqst {
+	/** @brief The command code corresponding to @ref TT_SMC_MSG_NOC_TRANSACTION */
+	uint8_t command_code;
+
+	/** @brief The operation to perform, one of @ref noc_transaction_op */
+	uint8_t op;
+
+	/** @brief NOC ring to issue the transaction on: 0 or 1 */
+	uint8_t noc_id;
+
+	/** @brief Reserved for future use; set to zero */
+	uint8_t reserved;
+
+	/** @brief Pre-translation ("logical") NOC X coordinate of the target, 0..31 */
+	uint8_t x;
+
+	/** @brief Pre-translation ("logical") NOC Y coordinate of the target, 0..31 */
+	uint8_t y;
+
+	/** @brief Reserved for future use; set to zero */
+	uint8_t pad[2];
+
+	/** @brief Low 32 bits of the target address. Must be 4-byte aligned. */
+	uint32_t addr_lo;
+
+	/** @brief High 32 bits of the target address */
+	uint32_t addr_hi;
+
+	/** @brief Word to write, for @ref NOC_TRANSACTION_OP_WRITE32. Ignored for reads. */
+	uint32_t write_data;
+
+	/** @brief Number of times to repeat the transaction; 0 is treated as 1.
+	 *
+	 * @details Repeating in firmware lets a coverage test move the NIU
+	 *          counters by a known amount without one host round-trip per
+	 *          packet. Every repeat targets the same address.
+	 */
+	uint32_t count;
+};
+
 /** @brief Host request to ping DMC
  * @details Messages of this type are processed by @ref ping_dm_handler.
  * This request is used to test SMBus stability using different transaction types.
@@ -1098,6 +1177,9 @@ union request {
 
 	/** @brief A debug NOC translation request */
 	struct debug_noc_translation_rqst debug_noc_translation;
+
+	/** @brief An ARC-originated NOC transaction request */
+	struct noc_transaction_rqst noc_transaction;
 
 	/** @brief A dmc ping request */
 	struct dmc_ping_rqst dmc_ping;

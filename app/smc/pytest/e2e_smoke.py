@@ -134,6 +134,7 @@ TT_SMC_MSG_SET_TDP_LIMIT = 0x22
 TT_SMC_MSG_SET_ASIC_HOST_FMAX = 0x23
 TT_SMC_MSG_CHARACTERISATION = 0xC6
 TT_SMC_MSG_COUNTER = 0x35
+TT_SMC_MSG_NOC_TRANSACTION = 0x25
 TT_SMC_MSG_TOGGLE_GDDR_RESET = 0xB6
 TT_SMC_MSG_TOGGLE_ETH_RESET = 0xB0
 
@@ -563,6 +564,126 @@ def test_dmc_msg(arc_chip_dut, asic_id):
     assert response[0] == 1, "DMC did not respond to ping from SMC"
     assert response[1] == 0, "SMC response invalid"
     logger.info('DMC ping message response "%d"', response[0])
+
+
+def test_noc_transaction_msg(arc_chip_dut, asic_id):
+    """
+    Validates TT_SMC_MSG_NOC_TRANSACTION, the message that makes ARC originate
+    NOC traffic of its own.
+
+    The ARC tile's NIU master half sends nothing during normal operation, so it
+    is the one NIU on the die a NOC test cannot otherwise exercise. This drives
+    the message over PCIe the way a coverage test would.
+
+    The target is the Tensix NIU's own config block rather than Tensix L1. The
+    NIU runs on the NOC clock and answers whether or not the tile core is
+    clocked; L1 does not. Production firmware gates idle Tensix tile clocks
+    (NIU_CFG_0 bit TILE_CLK_OFF, see set_tensix_enable()), and a read of a
+    gated tile's L1 never returns -- it stalls ARC until the watchdog fires.
+
+    Requires firmware built with CONFIG_TT_BH_ARC_NOC_MSG=y; without it the
+    message code is unregistered and every request returns an error.
+    """
+    NOC_TRANSACTION_OP_READ32 = 0
+    NOC_TRANSACTION_OP_WRITE32 = 1
+
+    # Pre-translation ("logical") coordinates, which is what the NOC2AXI TLB
+    # consumes -- not NOC0 coordinates. Tensix logical X starts at 1 and
+    # logical Y at 2, so (1, 2) is the first Tensix in both the translated and
+    # the identity case. This mirrors what GetEnabledTensix() picks in firmware.
+    TENSIX_X = 1
+    TENSIX_Y = 2
+
+    # Tile-local NIU register block; config register n sits at 0x100 + 4 * n.
+    NIU_REGS = 0xFFB20000
+    NIU_CFG_0 = NIU_REGS + 0x100
+    NOC_ID_LOGICAL = NIU_REGS + 0x100 + 4 * 0x12
+
+    # NOC_ID_LOGICAL holds the tile's own logical coordinate as (y << 6) | x,
+    # so a correct read proves the data path and confirms the request landed on
+    # the tile we addressed rather than somewhere else.
+    EXPECTED_LOGICAL = (TENSIX_Y << 6) | TENSIX_X
+
+    arc_chip = pyluwen.detect_chips()[asic_id]
+
+    def noc_msg(op, noc_id, x, y, addr, data=0, count=1):
+        word0 = TT_SMC_MSG_NOC_TRANSACTION | (op << 8) | (noc_id << 16)
+        word1 = x | (y << 8)
+        return arc_chip.as_bh().arc_msg_buf(
+            [word0, word1, addr & 0xFFFFFFFF, addr >> 32, data, count, 0, 0]
+        )
+
+    # Malformed requests are rejected before the TLB is touched, so these cost
+    # no NOC traffic and cannot hang anything.
+    rejected = [
+        ("unknown op", (0x7F, 0, TENSIX_X, TENSIX_Y, NOC_ID_LOGICAL)),
+        ("noc_id 2", (NOC_TRANSACTION_OP_READ32, 2, TENSIX_X, TENSIX_Y, NOC_ID_LOGICAL)),
+        ("x == 32", (NOC_TRANSACTION_OP_READ32, 0, 32, TENSIX_Y, NOC_ID_LOGICAL)),
+        ("y == 32", (NOC_TRANSACTION_OP_READ32, 0, TENSIX_X, 32, NOC_ID_LOGICAL)),
+        (
+            "misaligned address",
+            (NOC_TRANSACTION_OP_READ32, 0, TENSIX_X, TENSIX_Y, NOC_ID_LOGICAL + 1),
+        ),
+    ]
+    for desc, args in rejected:
+        response = noc_msg(*args)
+        assert response[0] != 0, f"SMC accepted a request it should reject: {desc}"
+
+    # A read of a tile that never responds stalls ARC with no bus timeout, and
+    # the watchdog is the only way back. Arm it before issuing one, and put it
+    # back afterwards so later tests see the state they expect.
+    wdt_timeout = 1000
+    arc_chip.arc_msg(TT_SMC_MSG_SET_WDT, True, False, wdt_timeout, 0, 1000)
+    try:
+        response = noc_msg(
+            NOC_TRANSACTION_OP_READ32, 0, TENSIX_X, TENSIX_Y, NOC_ID_LOGICAL
+        )
+        assert response[0] == 0, (
+            f"ARC-originated NOC read failed with status {response[0]}"
+        )
+        assert response[1] == EXPECTED_LOGICAL, (
+            f"NOC({TENSIX_X},{TENSIX_Y}) NOC_ID_LOGICAL: read back "
+            f"0x{response[1]:04x}, expected 0x{EXPECTED_LOGICAL:04x}"
+        )
+
+        # Exercise the write path without disturbing the card: read NIU_CFG_0,
+        # write the same value back, then read it again. The write is posted,
+        # so its own response says nothing about whether it landed -- the
+        # read-back is what proves it reached the tile.
+        response = noc_msg(
+            NOC_TRANSACTION_OP_READ32, 0, TENSIX_X, TENSIX_Y, NIU_CFG_0
+        )
+        assert response[0] == 0, (
+            f"ARC-originated NOC read of NIU_CFG_0 failed with status {response[0]}"
+        )
+        niu_cfg_0 = response[1]
+
+        response = noc_msg(
+            NOC_TRANSACTION_OP_WRITE32, 0, TENSIX_X, TENSIX_Y, NIU_CFG_0, niu_cfg_0
+        )
+        assert response[0] == 0, (
+            f"ARC-originated NOC write failed with status {response[0]}"
+        )
+
+        response = noc_msg(
+            NOC_TRANSACTION_OP_READ32, 0, TENSIX_X, TENSIX_Y, NIU_CFG_0
+        )
+        assert response[0] == 0, (
+            f"ARC-originated NOC read-back failed with status {response[0]}"
+        )
+        assert response[1] == niu_cfg_0, (
+            f"NOC({TENSIX_X},{TENSIX_Y}) NIU_CFG_0: read back "
+            f"0x{response[1]:08x}, expected 0x{niu_cfg_0:08x}"
+        )
+    finally:
+        # 0 disables the watchdog.
+        arc_chip.arc_msg(TT_SMC_MSG_SET_WDT, True, False, 0, 0, 1000)
+
+    logger.info(
+        "ARC originated NOC read+write to logical NOC(%d,%d) NIU config space",
+        TENSIX_X,
+        TENSIX_Y,
+    )
 
 
 def test_counter_msg(arc_chip_dut, asic_id):
