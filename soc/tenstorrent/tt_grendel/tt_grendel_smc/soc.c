@@ -63,26 +63,51 @@ static void uart_x_init(uint32_t base_addr)
 	sys_write32(uart_ctrl.val, base_addr);
 }
 
+/* PINSTRAPS_GROUP_1A.device_role encodings */
+#define I3C_DEVICE_ROLE_MAIN_CONTROLLER 0x0
+#define I3C_DEVICE_ROLE_TARGET          0x2
+
+/*
+ * The controller samples its straps only when its reset is released, so device_role must be
+ * written while the I3C is held in reset. A controller build (the primary Keraunos) always resets
+ * the I3C into the controller role, since BL0 leaves it running as a target. A target build
+ * (Mimir, Quasar, secondary Keraunos) keeps an I3C that BL0 already runs as a target, along with
+ * the dynamic address the controller gave it, and resets it into the target role otherwise.
+ */
 static void i3c_x_init(uint32_t i3c_base_addr)
 {
+	const uint32_t ctrl_addr =
+		i3c_base_addr + SMC_CPU_I3C_WRAP_0_I3C_CTRL_I3C_RESET_CTRL_STATUS_REG_OFFSET;
+	const uint32_t pinstraps_addr =
+		i3c_base_addr + SMC_CPU_I3C_WRAP_0_I3C_CTRL_PINSTRAPS_GROUP_1A_REG_OFFSET;
+	const uint32_t role = IS_ENABLED(CONFIG_I3C_CONTROLLER) ? I3C_DEVICE_ROLE_MAIN_CONTROLLER
+								: I3C_DEVICE_ROLE_TARGET;
 	I3C_CTRL_I3C_RESET_CTRL_STATUS_reg_u i3c_ctrl;
 	I3C_CTRL_PINSTRAPS_GROUP_1A_reg_u i3c_pinstraps;
 
-	/* Configure I3C role as controller */
-	i3c_pinstraps.val = sys_read32(i3c_base_addr +
-				       SMC_CPU_I3C_WRAP_0_I3C_CTRL_PINSTRAPS_GROUP_1A_REG_OFFSET);
-	i3c_pinstraps.f.device_role = 0x0; /* Primary Controller */
-	sys_write32(i3c_pinstraps.val,
-		    i3c_base_addr + SMC_CPU_I3C_WRAP_0_I3C_CTRL_PINSTRAPS_GROUP_1A_REG_OFFSET);
+	i3c_ctrl.val = sys_read32(ctrl_addr);
+	i3c_pinstraps.val = sys_read32(pinstraps_addr);
 
-	/* Enable I3Cx */
-	i3c_ctrl.val = sys_read32(i3c_base_addr +
-				  SMC_CPU_I3C_WRAP_0_I3C_CTRL_I3C_RESET_CTRL_STATUS_REG_OFFSET);
+	bool running = i3c_ctrl.f.i3c_reset_n_n0_scan && i3c_ctrl.f.reg_reset_n_n0_scan;
+
+	if (!running || (role == I3C_DEVICE_ROLE_MAIN_CONTROLLER) ||
+	    (i3c_pinstraps.f.device_role != role)) {
+		/* Hold I3Cx in reset */
+		i3c_ctrl.f.i3c_reset_n_n0_scan = 0;
+		i3c_ctrl.f.reg_reset_n_n0_scan = 0;
+		sys_write32(i3c_ctrl.val, ctrl_addr);
+		(void)sys_read32(ctrl_addr);
+
+		/* Configure I3C role while in reset */
+		i3c_pinstraps.f.device_role = role;
+		sys_write32(i3c_pinstraps.val, pinstraps_addr);
+	}
+
+	/* Release and enable I3Cx */
 	i3c_ctrl.f.i3c_reset_n_n0_scan = 1;
 	i3c_ctrl.f.reg_reset_n_n0_scan = 1;
 	i3c_ctrl.f.i3c_enable_n0_scan = 1;
-	sys_write32(i3c_ctrl.val,
-		    i3c_base_addr + SMC_CPU_I3C_WRAP_0_I3C_CTRL_I3C_RESET_CTRL_STATUS_REG_OFFSET);
+	sys_write32(i3c_ctrl.val, ctrl_addr);
 }
 
 void uart_init(void)
