@@ -9,3 +9,4 @@ Guides
    compatibility.rst
    signing_key_conflict.rst
    repo_management.rst
+   gddr_ca_eye_scan.rst

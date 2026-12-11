@@ -1002,3 +1002,76 @@ static uint8_t toggle_gddr_reset(const union request *req, struct response *rsp)
 #ifndef CONFIG_TT_SMC_RECOVERY
 REGISTER_MESSAGE(TT_SMC_MSG_TOGGLE_GDDR_RESET, toggle_gddr_reset);
 #endif
+
+#ifdef CONFIG_TT_BH_ARC_GDDR_CA_EYE_SCAN
+/*
+ * DESTRUCTIVE: the MRISC CA eye scan overwrites DRAM and re-inits the controller/PHY after
+ * every failing point. The scan runs for minutes, so START only signals the MRISC and returns
+ * (blocking the message queue that long would starve the rest of the SMC); POLL reports
+ * completion. Results stay in MRISC L1 at MRISC_CA_EYE_SCAN_ADDR for the host to read.
+ */
+static uint8_t gddr_ca_eye_scan_handler(const union request *req, struct response *rsp)
+{
+	const struct gddr_ca_eye_scan_rqst *rqst = &req->gddr_ca_eye_scan;
+	uint8_t gddr_inst = rqst->gddr_inst;
+
+	if (gddr_inst >= NUM_GDDR || !IS_BIT_SET(GetDramMask(), gddr_inst)) {
+		rsp->data[1] = (uint32_t)-EINVAL;
+		return 1;
+	}
+
+	if (rqst->op == GDDR_CA_EYE_SCAN_POLL) {
+		uint32_t ret = MriscL1Read32(gddr_inst, MRISC_CA_EYE_SCAN_RET_ADDR);
+		bool busy = MriscRegRead32(gddr_inst, MRISC_MSG_REGISTER) != MRISC_MSG_TYPE_NONE;
+
+		if (!busy && ret == MRISC_RET_UNTOUCHED) {
+			/* The MRISC dropped the message: not the CA eye variant */
+			rsp->data[1] = (uint32_t)-ENOTSUP;
+			return 1;
+		}
+		rsp->data[1] = busy ? 1 : 0;
+		rsp->data[2] = busy ? MRISC_CA_EYE_STATUS_RUNNING : ret;
+		return 0;
+	}
+
+	if (rqst->op != GDDR_CA_EYE_SCAN_START) {
+		rsp->data[1] = (uint32_t)-EINVAL;
+		return 1;
+	}
+
+	if (rqst->confirm != GDDR_CA_EYE_SCAN_CONFIRM) {
+		LOG_WRN("GDDR %d CA eye scan refused: missing destructive-scan confirmation",
+			gddr_inst);
+		rsp->data[1] = (uint32_t)-EPERM;
+		return 1;
+	}
+
+	int rc = check_mrisc_busy(gddr_inst);
+
+	if (rc != 0) {
+		rsp->data[1] = (uint32_t)rc;
+		return 1;
+	}
+
+	/* The scan corrupts DRAM: do not let the BIST status claim the instance is healthy */
+	gddr_bist.complete &= ~BIT(gddr_inst);
+	gddr_bist.failed |= BIT(gddr_inst);
+
+	for (int i = 0; i < ARRAY_SIZE(rqst->args); i++) {
+		MriscL1Write32(gddr_inst, GDDR_MSG_STRUCT_ADDR + i * 4, rqst->args[i]);
+	}
+	MriscL1Write32(gddr_inst, GDDR_MSG_STRUCT_ADDR + ARRAY_SIZE(rqst->args) * 4,
+		       rqst->ch_mask);
+	MriscL1Write32(gddr_inst, MRISC_CA_EYE_SCAN_RET_ADDR, MRISC_RET_UNTOUCHED);
+	LOG_WRN("GDDR %d CA eye scan started: DRAM is being overwritten, reset the card afterwards",
+		gddr_inst);
+	MriscRegWrite32(gddr_inst, MRISC_MSG_REGISTER, MRISC_MSG_TYPE_CA_EYE_SCAN);
+
+	rsp->data[1] = 0;
+	return 0;
+}
+
+#ifndef CONFIG_TT_SMC_RECOVERY
+REGISTER_MESSAGE(TT_SMC_MSG_GDDR_CA_EYE_SCAN, gddr_ca_eye_scan_handler);
+#endif
+#endif /* CONFIG_TT_BH_ARC_GDDR_CA_EYE_SCAN */

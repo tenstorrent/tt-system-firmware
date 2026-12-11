@@ -73,6 +73,14 @@
 #define MRISC_MSG_TYPE_PHY_WAKEUP    2
 /** @brief MRISC message to run the memory test.*/
 #define MRISC_MSG_TYPE_RUN_MEMTEST   8
+/** @brief MRISC message to run the CA eye scan (bh_gddr_init_ca_eye variant only).*/
+#define MRISC_MSG_TYPE_CA_EYE_SCAN   9
+
+/** @brief Location and layout of ca_eye_scan_t in MRISC L1 (bh-mrisc ca_eye_scan.h) */
+#define MRISC_CA_EYE_SCAN_ADDR    0x6100
+#define MRISC_CA_EYE_SCAN_RET_ADDR (GDDR_MSG_STRUCT_ADDR + 8 * 4)
+#define MRISC_RET_UNTOUCHED        0xFFFFFFFFU
+#define MRISC_CA_EYE_STATUS_RUNNING 1
 
 /** @brief GDDR instances that are both unharvested and enabled by the FW table dram_mask. */
 uint32_t GetDramMask(void);
