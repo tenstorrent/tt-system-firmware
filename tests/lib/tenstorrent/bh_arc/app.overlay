@@ -38,6 +38,11 @@
 	efuse: efuse {
 		compatible = "tenstorrent,bh-efuse-emul";
 		status = "okay";
+		/*
+		 * Lot ID "T4P319" (words 51-52, ASCII LSB first), not in the incorrectly fused
+		 * A3 lot list, and an A1 substrate version (word 61, ['1']['A'] MSB first).
+		 */
+		func-dwords = <51 0x39503454>, <52 0x00003133>, <61 0x31410000>;
 	};
 
 	wdt0: wdt0 {

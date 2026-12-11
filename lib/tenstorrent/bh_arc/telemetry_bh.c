@@ -17,7 +17,9 @@
 #include "telemetry.h"
 #include "telemetry_platform.h"
 
+#include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <zephyr/logging/log.h>
 
@@ -183,6 +185,7 @@ static struct telemetry_table telemetry_table = {
 		[78] = {TAG_BOARD_ID_EXT_HIGH, TELEM_OFFSET(TAG_BOARD_ID_EXT_HIGH)},
 		[79] = {TAG_BOARD_ID_EXT_MIDDLE, TELEM_OFFSET(TAG_BOARD_ID_EXT_MIDDLE)},
 		[80] = {TAG_BOARD_ID_EXT_LOW, TELEM_OFFSET(TAG_BOARD_ID_EXT_LOW)},
+		[81] = {TAG_SUBSTRATE_VERSION, TELEM_OFFSET(TAG_SUBSTRATE_VERSION)},
 	},
 };
 /* clang-format on */
@@ -321,6 +324,80 @@ static uint32_t get_gddr_mrisc_endpoints(void)
 	return packed;
 }
 
+#define LOT_ID_LEN 6
+
+/* Substrate version telemetry encoding: ASCII 'A' in bits [15:8], version digit in [7:0] */
+#define SUBSTRATE_VERSION_A3 (('A' << 8) | '3')
+
+/*
+ * Lots that were incorrectly fused with an older substrate version but are A3 parts.
+ * Must be NUL-terminated 6 character strings.
+ */
+static const char *const a3_lots[] = {
+	"T3U657", "T3W537", "T3W538", "T3Y378", "T4P644", "T4P659", "T4T166", "T4U303",
+	"TAE261", "TAE388", "TAN725", "TAP330", "TAP331", "TAP642", "TAP644", "TBB589",
+	"TBG886", "TBG929", "TBG935", "TBK270", "TFY323", "TFY324", "TFY793",
+};
+
+/*
+ * Read the manufacturing lot ID (e.g. "T4P319") from functional efuse.
+ * The lot ID is stored as ASCII in memory order: the first character is the least significant
+ * byte of the first word. The fuse field is 72 bits, of which the first LOT_ID_LEN bytes are used.
+ * NOTE: the byte order and encoding are not yet verified on hardware.
+ */
+static void read_lot_id(char lot[LOT_ID_LEN + 1])
+{
+	uint32_t words[2] = {
+		READ_FUNCTIONAL_EFUSE(LOT_ID_0),
+		READ_FUNCTIONAL_EFUSE(LOT_ID_1),
+	};
+
+	for (int i = 0; i < LOT_ID_LEN; i++) {
+		lot[i] = (char)((words[i / 4] >> (8 * (i % 4))) & 0xFF);
+	}
+	lot[LOT_ID_LEN] = '\0';
+}
+
+static bool lot_is_a3(void)
+{
+	char lot[LOT_ID_LEN + 1];
+
+	read_lot_id(lot);
+
+	for (size_t i = 0; i < ARRAY_SIZE(a3_lots); i++) {
+		if (memcmp(lot, a3_lots[i], LOT_ID_LEN) == 0) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/*
+ * Fuse format, confirmed on an A1 chip:
+ * read bytes = [MSB ... LSB] = ['1']['A'][0x00][0x00] for A1
+ * Returns 0 if the fuse does not hold a substrate version, e.g. on parts fused before
+ * substrate tracking, which hold a test program revision there instead.
+ * Lots in a3_lots were incorrectly fused and are always reported as A3.
+ */
+static uint32_t GetTelemetrySubstrateVersion(void)
+{
+	if (lot_is_a3()) {
+		return SUBSTRATE_VERSION_A3;
+	}
+
+	uint32_t word = READ_FUNCTIONAL_EFUSE(SUBSTRATE_VERSION);
+
+	uint32_t c0 = (word >> 24) & 0xFF; /* version digit: '0','1','2','3' */
+	uint32_t c1 = (word >> 16) & 0xFF; /* expected 'A' */
+
+	if (c1 != 'A' || c0 < '0' || c0 > '3') {
+		return 0;
+	}
+
+	return ((c1 << 8) | c0);
+}
+
 void telemetry_platform_write_static(uint32_t app_version)
 {
 	telemetry_feature_flags_0_t fw_capabilities = {0};
@@ -396,6 +473,9 @@ void telemetry_platform_write_static(uint32_t app_version)
 	 */
 
 	telemetry[TAG_ASIC_LOCATION] = tt_bh_fwtable_get_asic_location(fwtable_dev);
+
+	/* Get substrate version from efuse and store in telemetry. */
+	telemetry[TAG_SUBSTRATE_VERSION] = GetTelemetrySubstrateVersion();
 
 	telemetry[TAG_GDDR_MRISC_NOC2AXI_PORT] = get_gddr_mrisc_endpoints();
 
