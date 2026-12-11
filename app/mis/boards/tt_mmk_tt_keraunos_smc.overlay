@@ -10,3 +10,7 @@
 &ram0 {
 	reg = <0x0 0xc0067000 0x0 0xf1000>;
 };
+
+&i3c1 {
+	tenstorrent,i3c-role = "controller";
+};

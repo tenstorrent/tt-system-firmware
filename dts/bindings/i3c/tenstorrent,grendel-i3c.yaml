@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Tenstorrent Grendel Cadence I3C instance.
+
+  Extends the Cadence I3C controller with the role the instance is placed in at reset. Each
+  instance has its own role, so one SoC can run one I3C as a controller and another as a target.
+
+compatible: "tenstorrent,grendel-i3c"
+
+include: cdns,i3c.yaml
+
+properties:
+  tenstorrent,i3c-role:
+    type: string
+    default: "target"
+    enum:
+      - "controller"
+      - "target"
+    description: |
+      Role written to the I3C PINSTRAPS device_role field while the I3C is held in reset.
