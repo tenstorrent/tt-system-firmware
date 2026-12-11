@@ -183,6 +183,12 @@ static struct telemetry_table telemetry_table = {
 		[78] = {TAG_BOARD_ID_EXT_HIGH, TELEM_OFFSET(TAG_BOARD_ID_EXT_HIGH)},
 		[79] = {TAG_BOARD_ID_EXT_MIDDLE, TELEM_OFFSET(TAG_BOARD_ID_EXT_MIDDLE)},
 		[80] = {TAG_BOARD_ID_EXT_LOW, TELEM_OFFSET(TAG_BOARD_ID_EXT_LOW)},
+		[81] = {TAG_GDDR_0_1_CA_WINDOW, TELEM_OFFSET(TAG_GDDR_0_1_CA_WINDOW)},
+		[82] = {TAG_GDDR_2_3_CA_WINDOW, TELEM_OFFSET(TAG_GDDR_2_3_CA_WINDOW)},
+		[83] = {TAG_GDDR_4_5_CA_WINDOW, TELEM_OFFSET(TAG_GDDR_4_5_CA_WINDOW)},
+		[84] = {TAG_GDDR_6_7_CA_WINDOW, TELEM_OFFSET(TAG_GDDR_6_7_CA_WINDOW)},
+		[85] = {TAG_GDDR_CA_STATUS, TELEM_OFFSET(TAG_GDDR_CA_STATUS)},
+		[86] = {TAG_GDDR_CA_VREFC, TELEM_OFFSET(TAG_GDDR_CA_VREFC)},
 	},
 };
 /* clang-format on */
@@ -224,12 +230,23 @@ static void UpdateEthTelemetry(void)
 	telemetry[TAG_ETH_LIVE_STATUS] = (link_status << 16) | (heartbeat_status & 0xFFFF);
 }
 
+/* TAG_GDDR_x_y_CA_WINDOW value with both instances "not measured" (0x7F in every byte) */
+#define CA_WINDOW_NOT_MEASURED_PAIR 0x7F7F7F7FU
+
 static void UpdateGddrTelemetry(void)
 {
 	uint32_t corr_errs[NUM_GDDR / 2] = {0};
 	uint32_t uncorr_errs = 0;
 	uint32_t status = 0;
 	uint32_t speed = telemetry[TAG_GDDR_SPEED];
+	uint32_t ca_window[NUM_GDDR / 2];
+	uint32_t ca_status = 0;
+	uint32_t ca_vrefc = 0;
+
+	/* Every instance starts as "not measured" (0x7F min and max). */
+	for (int i = 0; i < NUM_GDDR / 2; i++) {
+		ca_window[i] = CA_WINDOW_NOT_MEASURED_PAIR;
+	}
 
 	const uint32_t dram_mask = GetDramMask();
 
@@ -267,6 +284,25 @@ static void UpdateGddrTelemetry(void)
 			uncorr_errs |= (gddr_telemetry.uncorr_edc_rd_error << (i * 2)) |
 				       (gddr_telemetry.uncorr_edc_wr_error << (i * 2 + 1));
 			speed = gddr_telemetry.dram_speed;
+
+			/* The CA fields only exist from table v3 and are only final once MRISC
+			 * has finished training. MRISC zeroes the table at boot, so a window of
+			 * 0/0 is only real when the margin check or the sweep reported a result.
+			 */
+			const uint8_t ca_check = gddr_telemetry.ca_margin_check_status & 0x3;
+			const uint8_t ca_sweep = gddr_telemetry.ca_sweep_status & 0x3;
+
+			if (gddr_telemetry.telemetry_table_version >= 3 &&
+			    gddr_telemetry.training_complete && (ca_check != 0 || ca_sweep != 0)) {
+				const uint32_t window =
+					((uint8_t)gddr_telemetry.ca_window_max_offset << 8) |
+					(uint8_t)gddr_telemetry.ca_window_min_offset;
+
+				ca_window[i / 2] &= ~(0xFFFFu << shift_val);
+				ca_window[i / 2] |= window << shift_val;
+				ca_status |= (uint32_t)(ca_check | (ca_sweep << 2)) << (i * 4);
+				ca_vrefc |= (uint32_t)(gddr_telemetry.ca_vrefc_offset & 0xF) << (i * 4);
+			}
 		}
 	}
 
@@ -282,6 +318,11 @@ static void UpdateGddrTelemetry(void)
 		telemetry[TAG_GDDR_0_1_CORR_ERRS + i] = corr_errs[i];
 	}
 	telemetry[TAG_GDDR_UNCORR_ERRS] = uncorr_errs;
+	for (int i = 0; i < NUM_GDDR / 2; i++) {
+		telemetry[TAG_GDDR_0_1_CA_WINDOW + i] = ca_window[i];
+	}
+	telemetry[TAG_GDDR_CA_STATUS] = ca_status;
+	telemetry[TAG_GDDR_CA_VREFC] = ca_vrefc;
 	telemetry[TAG_GDDR_STATUS] = status;
 	telemetry[TAG_GDDR_SPEED] = speed;
 }

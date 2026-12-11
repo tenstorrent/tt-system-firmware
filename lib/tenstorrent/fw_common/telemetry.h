@@ -540,12 +540,66 @@ typedef union {
 /** @brief Lower 32 bits of the extended board ID as flashed. */
 #define TAG_BOARD_ID_EXT_LOW 85
 
+/**
+ * @brief GDDR 0 and 1 CA VREFC passing window.
+ *
+ * The CA VREFC window is the only margin MRISC FW measures. It is the range of CA VREFC
+ * offsets (MR10 steps, signed) that passed the post-training memtest, found by the CA margin
+ * check or the runtime CA sweep (MRISC FW 2.17+, GDDR telemetry table v3+). A wider window
+ * means more CA margin. The per-instance word layout, shared by TAG_GDDR_0_1_CA_WINDOW to
+ * TAG_GDDR_6_7_CA_WINDOW (pair n holds GDDR 2n in the low half, GDDR 2n+1 in the high half):
+ *
+ * - [7:0]   Lowest passing VREFC offset (int8_t) of the even instance
+ * - [15:8]  Highest passing VREFC offset (int8_t) of the even instance
+ * - [23:16] Lowest passing VREFC offset (int8_t) of the odd instance
+ * - [31:24] Highest passing VREFC offset (int8_t) of the odd instance
+ *
+ * A byte of 0x7F means "not measured". That is the value for harvested instances, instances
+ * whose training has not completed, MRISC FW older than table v3, and runs where neither the
+ * margin check nor the sweep produced a window. Use @ref TAG_GDDR_CA_STATUS to tell them apart.
+ */
+#define TAG_GDDR_0_1_CA_WINDOW 86
+
+/** @brief GDDR 2 and 3 CA VREFC passing window, see @ref TAG_GDDR_0_1_CA_WINDOW. */
+#define TAG_GDDR_2_3_CA_WINDOW 87
+
+/** @brief GDDR 4 and 5 CA VREFC passing window, see @ref TAG_GDDR_0_1_CA_WINDOW. */
+#define TAG_GDDR_4_5_CA_WINDOW 88
+
+/** @brief GDDR 6 and 7 CA VREFC passing window, see @ref TAG_GDDR_0_1_CA_WINDOW. */
+#define TAG_GDDR_6_7_CA_WINDOW 89
+
+/**
+ * @brief GDDR CA margin check and sweep status, 4 bits per GDDR instance.
+ *
+ * Nibble i belongs to GDDR instance i, with instance 0 in the least significant nibble.
+ * Within a nibble:
+ *
+ * - [1:0] Post-training CA margin check: 0 = not run, 1 = pass, 2 = fail
+ * - [3:2] Runtime CA sweep: 0 = not run, 1 = passing window found, 2 = no passing window
+ *
+ * Both fields read 0 (not run) for harvested instances, instances whose training has not
+ * completed, and MRISC FW without CA margin support (table older than v3). The window in
+ * @ref TAG_GDDR_0_1_CA_WINDOW is only meaningful when either field is non-zero.
+ */
+#define TAG_GDDR_CA_STATUS 90
+
+/**
+ * @brief Applied GDDR CA VREFC offset, 4 bits per GDDR instance.
+ *
+ * Nibble i belongs to GDDR instance i, with instance 0 in the least significant nibble. Each
+ * nibble is the MR10 OP[3:0] code as a 4-bit two's-complement offset. Compare it with the
+ * window in @ref TAG_GDDR_0_1_CA_WINDOW to see how far it sits from the window edges. It is
+ * only meaningful when the instance's @ref TAG_GDDR_CA_STATUS nibble is non-zero.
+ */
+#define TAG_GDDR_CA_VREFC 91
+
 /** @} */ /* end of telemetry_tag group */
 
 /* Not a real tag, signifies the last tag in the list.
  * MUST be incremented if new tags are defined.
  */
-#define TAG_COUNT 86
+#define TAG_COUNT 92
 
 /** @brief Default periodic telemetry update interval in milliseconds. */
 #define TELEM_UPDATE_INTERVAL_DEFAULT_MS 100
