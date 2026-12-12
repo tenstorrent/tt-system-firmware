@@ -209,11 +209,10 @@ uint32_t *telemetry_platform_data(void)
 
 #ifdef CONFIG_BH_FWTABLE
 static const struct device *const fwtable_dev = DEVICE_DT_GET(DT_NODELABEL(fwtable));
-static const struct device *const pll_dev_0 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll0));
-static const struct device *const pll_dev_1 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll1));
-static const struct device *const pll_dev_4 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll4));
-static const struct device *const smbus_target_dev =
-	DEVICE_DT_GET_OR_NULL(DT_NODELABEL(smbus_target0));
+static const struct device *const pll_dev_0 = DEVICE_DT_GET(DT_NODELABEL(pll0));
+static const struct device *const pll_dev_1 = DEVICE_DT_GET(DT_NODELABEL(pll1));
+static const struct device *const pll_dev_4 = DEVICE_DT_GET(DT_NODELABEL(pll4));
+static const struct device *const smbus_target_dev = DEVICE_DT_GET(DT_NODELABEL(smbus_target0));
 
 static void UpdateEthTelemetry(void)
 {

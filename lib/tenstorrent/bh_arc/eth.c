@@ -63,8 +63,8 @@ static const struct device *const eth_reset_dev = DEVICE_DT_GET(DT_NODELABEL(eth
 #define ETH_SD_FW_TAG  "ethsdfw"
 
 static const struct device *const fwtable_dev = DEVICE_DT_GET(DT_NODELABEL(fwtable));
-static const struct device *flash = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(spi_flash));
-static const struct device *const arc_dma_dev = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(dma0));
+static const struct device *flash = DEVICE_DT_GET(DT_NODELABEL(spi_flash));
+static const struct device *const arc_dma_dev = DEVICE_DT_GET(DT_NODELABEL(dma0));
 static const struct device *dma_noc = DEVICE_DT_GET(DT_NODELABEL(dma1));
 
 static uint32_t saved_heartbeat[MAX_ETH_INSTANCES];
@@ -668,7 +668,7 @@ static uint8_t toggle_eth_reset_handler(const union request *req, struct respons
 	tt_boot_fs_fd serdes_reg_fd;
 
 	if (!skip_fw) {
-		if (flash == NULL || !device_is_ready(flash)) {
+		if (!device_is_ready(flash)) {
 			rsp->data[1] = ETH_RESET_ERR_NO_FLASH;
 			return 1;
 		}

@@ -11,23 +11,15 @@ common:
     - tt_blackhole@p300a/tt_blackhole/smc
 tests:
   drivers.dma.chan_link_transfer.tt_bh_noc:
-    extra_args:
-      - "DTC_OVERLAY_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/chan_link_transfer/\
-         tt_bh_noc.overlay"
+    required_snippets:
+      - tt-dma-test-bh-noc
   drivers.dma.chan_link_transfer.arc_hs.interrupts:
-    extra_args:
-      - "DTC_OVERLAY_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/chan_link_transfer/\
-         arc_hs.overlay"
-      - "EXTRA_CONF_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/chan_link_transfer/\
-         arc_hs.conf"
+    required_snippets:
+      - tt-dma-test-arc-hs
+    extra_configs:
+      - CONFIG_STD_C11=y
   drivers.dma.chan_link_transfer.arc_hs.polling:
-    extra_args:
-      - "DTC_OVERLAY_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/chan_link_transfer/\
-         arc_hs_polling.overlay"
-      - "EXTRA_CONF_FILE=\
-         ../../../../../tt-system-firmware/test-conf/tests/drivers/dma/chan_link_transfer/\
-         arc_hs.conf"
+    required_snippets:
+      - tt-dma-test-arc-hs-polling
+    extra_configs:
+      - CONFIG_STD_C11=y
