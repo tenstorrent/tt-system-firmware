@@ -36,12 +36,7 @@ int bl0p5_launch(const struct bl0p5_regs *regs)
 	 * register carries the state, so the upper bits are ignored.
 	 */
 	LOG_INF("Waiting for BUN2 staging");
-	for (uint32_t polls = 0;
-	     (sys_read32(regs->host_boot_state) & 0xF) != HOST_BOOT_STATE_BUNDLE_STAGED; polls++) {
-		if (polls >= regs->max_polls) {
-			LOG_ERR("Timed out waiting for BUN2 staging");
-			return -ETIMEDOUT;
-		}
+	while ((sys_read32(regs->host_boot_state) & 0xF) != HOST_BOOT_STATE_BUNDLE_STAGED) {
 		regs->pause();
 	}
 
@@ -50,11 +45,13 @@ int bl0p5_launch(const struct bl0p5_regs *regs)
 	/* D) Request validation of the staged bundle */
 	sys_write32(BUNDLE_READY_FOR_VALIDATION_BIT, regs->bundle_validation);
 
-	/* E) Wait for validation to complete. The ready bit alone does not count. */
+	/* E) Wait for validation to complete. The ready bit alone does not count. A limit of 0
+	 * polls means wait forever.
+	 */
 	LOG_INF("Waiting for BUN2 validation");
 	for (uint32_t polls = 0; !(sys_read32(regs->bundle_validation) & BUNDLE_VALIDATED_BIT);
 	     polls++) {
-		if (polls >= regs->max_polls) {
+		if (regs->validation_max_polls != 0 && polls >= regs->validation_max_polls) {
 			LOG_ERR("Timed out waiting for BUN2 validation");
 			return -ETIMEDOUT;
 		}

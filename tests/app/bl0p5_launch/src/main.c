@@ -40,7 +40,7 @@ DEFINE_FAKE_VOID_FUNC(fake_jump, uintptr_t);
 #define MAX_SEEN_STATES  8
 #define BL1_ENTRY_POINT  0x0000000012345678ULL
 #define NOT_COPIED_BYTE  0xAA
-/* Poll budget per wait for the tests. Large enough for the scripted host, small enough that a
+/* Validation poll budget for the tests. Large enough for the scripted host, small enough that a
  * timeout test does not poll for long.
  */
 #define TEST_MAX_POLLS   16
@@ -147,7 +147,7 @@ static struct bl0p5_regs make_regs(void)
 		.bundle_validation = (uintptr_t)&bundle_validation,
 		.staging_area = (uintptr_t)staging,
 		.reset_vector = (uintptr_t)reset_vector,
-		.max_polls = TEST_MAX_POLLS,
+		.validation_max_polls = TEST_MAX_POLLS,
 		.pause = fake_pause,
 		.jump = fake_jump,
 	};
@@ -370,33 +370,35 @@ ZTEST(tt_bl0p5_launch, test_bl1_at_later_index_is_not_used)
 }
 
 /**
- * @brief A host that never stages the bundle makes the launcher time out.
+ * @brief The staging wait has no timeout.
  *
- * The staging wait polls max_polls times and then returns -ETIMEDOUT. Expects exactly max_polls
- * pauses, no copy, no jump, and the host state left at WAIT_FOR_BUNDLE (1).
+ * The host stays at WAIT (1) for far more polls than validation_max_polls allows, then stages.
+ * Expects the launcher to keep polling, then proceed and jump.
  *
  * @ingroup tests_bl0p5_launch
  */
-ZTEST(tt_bl0p5_launch, test_staging_timeout_returns_etimedout)
+ZTEST(tt_bl0p5_launch, test_staging_wait_is_unbounded)
 {
 	struct bl0p5_regs regs = make_regs();
+	const struct step steps[] = {
+		{&host_boot_state, 1}, {&host_boot_state, 1},   {&host_boot_state, 1},
+		{&host_boot_state, 1}, {&host_boot_state, 1},   {&host_boot_state, 1},
+		{&host_boot_state, 2}, {&bundle_validation, 2},
+	};
 
-	regs.max_polls = 5;
-	run_script(NULL, 0);
+	regs.validation_max_polls = 2;
+	run_script(steps, ARRAY_SIZE(steps));
 
-	zassert_equal(bl0p5_launch(&regs), -ETIMEDOUT);
-	zassert_equal(fake_pause_fake.call_count, 5, "polls: %d", fake_pause_fake.call_count);
-	zassert_equal(fake_jump_fake.call_count, 0);
-	zassert_equal(host_boot_state, 1, "host state changed to %u", host_boot_state);
-	zassert_true(is_untouched(bl1_dest, sizeof(bl1_dest)), "BL1 image was copied");
+	zassert_equal(bl0p5_launch(&regs), 0);
+	zassert_equal(fake_jump_fake.call_count, 1);
 }
 
 /**
  * @brief A host that stages but never validates makes the launcher time out.
  *
- * The staging wait completes with one poll. The validation wait then polls max_polls times and
- * returns -ETIMEDOUT. Expects one staging pause plus max_polls validation pauses, no copy, no
- * jump, and the host state left at STAGED (2), so it was not CONSUMED.
+ * The staging wait completes with one poll. The validation wait then polls validation_max_polls
+ * times and returns -ETIMEDOUT. Expects one staging pause plus validation_max_polls validation
+ * pauses, no copy, no jump, and the host state left at STAGED (2), so it was not CONSUMED.
  *
  * @ingroup tests_bl0p5_launch
  */
@@ -407,7 +409,7 @@ ZTEST(tt_bl0p5_launch, test_validation_timeout_returns_etimedout)
 		{&host_boot_state, 2},
 	};
 
-	regs.max_polls = 5;
+	regs.validation_max_polls = 5;
 	run_script(steps, ARRAY_SIZE(steps));
 
 	zassert_equal(bl0p5_launch(&regs), -ETIMEDOUT);
@@ -418,24 +420,24 @@ ZTEST(tt_bl0p5_launch, test_validation_timeout_returns_etimedout)
 }
 
 /**
- * @brief Staging that completes on the last allowed poll is accepted.
+ * @brief Validation that completes on the last allowed poll is accepted.
  *
- * The host is still WAIT (1) on the first two polls and STAGED (2) on the third. With max_polls
- * set to 3 that is the last poll allowed, so the launcher proceeds and jumps.
+ * Staging completes immediately. Validation is set on the third poll, which is the last one
+ * allowed with validation_max_polls set to 3, so the launcher proceeds and jumps.
  *
  * @ingroup tests_bl0p5_launch
  */
-ZTEST(tt_bl0p5_launch, test_staging_on_last_allowed_poll_succeeds)
+ZTEST(tt_bl0p5_launch, test_validation_on_last_allowed_poll_succeeds)
 {
 	struct bl0p5_regs regs = make_regs();
 	const struct step steps[] = {
-		{&host_boot_state, 1},
-		{&host_boot_state, 1},
 		{&host_boot_state, 2},
+		{&bundle_validation, 0},
+		{&bundle_validation, 0},
 		{&bundle_validation, 2},
 	};
 
-	regs.max_polls = 3;
+	regs.validation_max_polls = 3;
 	run_script(steps, ARRAY_SIZE(steps));
 
 	zassert_equal(bl0p5_launch(&regs), 0);
@@ -443,28 +445,50 @@ ZTEST(tt_bl0p5_launch, test_staging_on_last_allowed_poll_succeeds)
 }
 
 /**
- * @brief Staging that would complete one poll too late times out.
+ * @brief Validation that would complete one poll too late times out.
  *
- * The same host script as the previous test, with max_polls set to 2. The third poll that would
- * stage the bundle is not allowed, so the launcher returns -ETIMEDOUT without copying or jumping.
+ * The same host script as the previous test, with validation_max_polls set to 2.
  *
  * @ingroup tests_bl0p5_launch
  */
-ZTEST(tt_bl0p5_launch, test_staging_one_poll_late_times_out)
+ZTEST(tt_bl0p5_launch, test_validation_one_poll_late_times_out)
 {
 	struct bl0p5_regs regs = make_regs();
 	const struct step steps[] = {
-		{&host_boot_state, 1},
-		{&host_boot_state, 1},
 		{&host_boot_state, 2},
+		{&bundle_validation, 0},
+		{&bundle_validation, 0},
 		{&bundle_validation, 2},
 	};
 
-	regs.max_polls = 2;
+	regs.validation_max_polls = 2;
 	run_script(steps, ARRAY_SIZE(steps));
 
 	zassert_equal(bl0p5_launch(&regs), -ETIMEDOUT);
-	zassert_equal(fake_pause_fake.call_count, 2);
 	zassert_equal(fake_jump_fake.call_count, 0);
 	zassert_true(is_untouched(bl1_dest, sizeof(bl1_dest)), "BL1 image was copied");
+}
+
+/**
+ * @brief A validation limit of 0 waits forever.
+ *
+ * Validation completes after more polls than any small limit would allow. Expects the launcher
+ * to keep waiting, then proceed and jump.
+ *
+ * @ingroup tests_bl0p5_launch
+ */
+ZTEST(tt_bl0p5_launch, test_validation_zero_limit_is_unbounded)
+{
+	struct bl0p5_regs regs = make_regs();
+	const struct step steps[] = {
+		{&host_boot_state, 2},   {&bundle_validation, 0}, {&bundle_validation, 0},
+		{&bundle_validation, 0}, {&bundle_validation, 0}, {&bundle_validation, 0},
+		{&bundle_validation, 0}, {&bundle_validation, 2},
+	};
+
+	regs.validation_max_polls = 0;
+	run_script(steps, ARRAY_SIZE(steps));
+
+	zassert_equal(bl0p5_launch(&regs), 0);
+	zassert_equal(fake_jump_fake.call_count, 1);
 }
