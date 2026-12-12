@@ -52,12 +52,45 @@ void ReadTelemetryInternal(int64_t max_staleness, TelemetryInternalData *data)
 
 		/* Get all dynamically updated values */
 #ifndef CONFIG_TT_BH_ARC_EMUL
+		/* Two rotations, one rail read from each per update. The GDDR IO rails alternate so
+		 * each is refreshed every other update. The other rails take turns, with VCOREM
+		 * taking two turns: its current, then its voltage. A read that fails, e.g. because
+		 * the rail is not fitted on this board, keeps the last value.
+		 */
+		static unsigned int next_io;
+		static unsigned int next_other;
+		static float vcorem_current;
+		static float vcorem_voltage;
+		const unsigned int other_slots = 2 + POWER_RAIL_COUNT - POWER_RAIL_SERDES_VDDL;
+		enum power_rail rail;
+		float value;
+
 		internal_data.vcore_voltage = get_vcore();
 		AVSReadCurrent(AVS_VCORE_RAIL, &internal_data.vcore_current);
 		internal_data.vcore_power =
 			internal_data.vcore_current * internal_data.vcore_voltage * 0.001f;
-		internal_data.gddr_io_power_west = GetGddrWestIoPower();
-		internal_data.gddr_io_power_east = GetGddrEastIoPower();
+
+		rail = next_io ? POWER_RAIL_GDDR_IO_EAST : POWER_RAIL_GDDR_IO_WEST;
+		if (GetRailPower(rail, &value) == 0) {
+			internal_data.rail_power[rail] = value;
+		}
+		next_io ^= 1;
+
+		if (next_other < 2) {
+			if (next_other == 0) {
+				(void)GetVcoremCurrent(&vcorem_current);
+			} else {
+				(void)GetVcoremVoltage(&vcorem_voltage);
+			}
+			internal_data.rail_power[POWER_RAIL_VCOREM] =
+				vcorem_current * vcorem_voltage;
+		} else {
+			rail = POWER_RAIL_SERDES_VDDL + (next_other - 2);
+			if (GetRailPower(rail, &value) == 0) {
+				internal_data.rail_power[rail] = value;
+			}
+		}
+		next_other = (next_other + 1) % other_slots;
 
 		(void)get_gddr_temps(&internal_data.gddr_temps);
 #endif
