@@ -614,13 +614,155 @@ typedef union {
  * 0 if the rail is not monitored on this board.
  */
 #define TAG_GDDR_VDDA_WEST_POWER 94
+/**
+ * @brief GDDR 0 CA eye area.
+ *
+ * MRISC FW 2.18+ centers the command/address (CA) interface by scanning a 2D grid of CA phase
+ * and VREFC and measuring the eye of settings that always pass. The area of that eye, in
+ * mixer steps times VREFC codes (a quick-scan row counts for 3 codes), is the CA margin. A
+ * larger area means more margin. The word layout, shared by TAG_GDDR_0_CA_EYE_AREA to
+ * TAG_GDDR_7_CA_EYE_AREA (one tag per GDDR instance):
+ *
+ * - [15:0]  Channel A eye area of the last 2D scan
+ * - [31:16] Channel B eye area of the last 2D scan
+ *
+ * An area of 0 means no scan was done. The word reads 0 for harvested instances, instances
+ * whose training has not completed, and MRISC FW older than GDDR telemetry table v4. Use
+ * @ref TAG_GDDR_CA_CENTER_STATUS to tell those apart.
+ */
+#define TAG_GDDR_0_CA_EYE_AREA   95
+
+/** @brief GDDR 1 CA eye area, see @ref TAG_GDDR_0_CA_EYE_AREA. */
+#define TAG_GDDR_1_CA_EYE_AREA 96
+
+/** @brief GDDR 2 CA eye area, see @ref TAG_GDDR_0_CA_EYE_AREA. */
+#define TAG_GDDR_2_CA_EYE_AREA 97
+
+/** @brief GDDR 3 CA eye area, see @ref TAG_GDDR_0_CA_EYE_AREA. */
+#define TAG_GDDR_3_CA_EYE_AREA 98
+
+/** @brief GDDR 4 CA eye area, see @ref TAG_GDDR_0_CA_EYE_AREA. */
+#define TAG_GDDR_4_CA_EYE_AREA 99
+
+/** @brief GDDR 5 CA eye area, see @ref TAG_GDDR_0_CA_EYE_AREA. */
+#define TAG_GDDR_5_CA_EYE_AREA 100
+
+/** @brief GDDR 6 CA eye area, see @ref TAG_GDDR_0_CA_EYE_AREA. */
+#define TAG_GDDR_6_CA_EYE_AREA 101
+
+/** @brief GDDR 7 CA eye area, see @ref TAG_GDDR_0_CA_EYE_AREA. */
+#define TAG_GDDR_7_CA_EYE_AREA 102
+
+/**
+ * @brief GDDR CA center status, 4 bits per GDDR instance.
+ *
+ * Nibble i belongs to GDDR instance i, with instance 0 in the least significant nibble. Each
+ * nibble is the status MRISC reports for the boot CA check and centering (MRISC FW 2.18+):
+ *
+ * - 0 = not run (CA check and centering both off)
+ * - 1 = pass, seeded termination and drive kept
+ * - 2 = pass, centering found another termination and drive pair
+ * - 3 = check failed (check only, centering off), plain training kept
+ * - 4 = degraded, time cap hit before a pair passed, booted on the best
+ * - 5 = degraded, no pair passed, booted on the best
+ * - 6 = degraded, scan did not complete or the interface was retrained, booted on the seeded
+ *       training point
+ * - 7 = fatal, no eye
+ * - 8 = fatal, recovery failed
+ *
+ * The nibble reads 0 for harvested instances, instances whose training has not completed, and
+ * MRISC FW older than GDDR telemetry table v4. The other CA tags are only meaningful when the
+ * instance's nibble is non-zero.
+ */
+#define TAG_GDDR_CA_CENTER_STATUS 103
+
+/**
+ * @brief GDDR CA center flags, 4 bits per GDDR instance.
+ *
+ * Nibble i belongs to GDDR instance i, with instance 0 in the least significant nibble. Within
+ * a nibble:
+ *
+ * - [0] The last-resort retrain of the seeded termination and drive pair was used
+ * - [1] The first training failed and the CA boot rescue found the point CA centering
+ *       started from
+ *
+ * Bits [3:2] read 0. See @ref TAG_GDDR_CA_CENTER_STATUS for when the nibble is valid.
+ */
+#define TAG_GDDR_CA_CENTER_FLAGS 104
+
+/**
+ * @brief Applied GDDR CA VREFC offset of channel A, 4 bits per GDDR instance.
+ *
+ * Nibble i belongs to GDDR instance i, with instance 0 in the least significant nibble. Each
+ * nibble is the MR10 OP[3:0] code as a 4-bit two's-complement offset. Only meaningful when the
+ * instance's @ref TAG_GDDR_CA_CENTER_STATUS nibble is non-zero.
+ */
+#define TAG_GDDR_CA_VREFC_CH0 105
+
+/**
+ * @brief Applied GDDR CA VREFC offset of channel B, 4 bits per GDDR instance.
+ *
+ * Same layout as @ref TAG_GDDR_CA_VREFC_CH0. Equals channel A unless per-channel VREFC is
+ * enabled.
+ */
+#define TAG_GDDR_CA_VREFC_CH1 106
+
+/**
+ * @brief GDDR 0 and 1 applied CA phase offsets.
+ *
+ * The CA phase offset is the mean over a channel's pins of applied minus trained CA code,
+ * in units of 2 mixer steps rounded to nearest. The word layout, shared by
+ * TAG_GDDR_0_1_CA_PHASE to TAG_GDDR_6_7_CA_PHASE (pair n holds GDDR 2n and 2n+1):
+ *
+ * - [7:0]   Channel A phase offset (int8_t) of the even instance
+ * - [15:8]  Channel B phase offset (int8_t) of the even instance
+ * - [23:16] Channel A phase offset (int8_t) of the odd instance
+ * - [31:24] Channel B phase offset (int8_t) of the odd instance
+ *
+ * Only meaningful when the instance's @ref TAG_GDDR_CA_CENTER_STATUS nibble is non-zero.
+ */
+#define TAG_GDDR_0_1_CA_PHASE 107
+
+/** @brief GDDR 2 and 3 applied CA phase offsets, see @ref TAG_GDDR_0_1_CA_PHASE. */
+#define TAG_GDDR_2_3_CA_PHASE 108
+
+/** @brief GDDR 4 and 5 applied CA phase offsets, see @ref TAG_GDDR_0_1_CA_PHASE. */
+#define TAG_GDDR_4_5_CA_PHASE 109
+
+/** @brief GDDR 6 and 7 applied CA phase offsets, see @ref TAG_GDDR_0_1_CA_PHASE. */
+#define TAG_GDDR_6_7_CA_PHASE 110
+
+/**
+ * @brief GDDR 0 and 1 applied CA drive and termination.
+ *
+ * The word layout, shared by TAG_GDDR_0_1_CA_DRV_TERM to TAG_GDDR_6_7_CA_DRV_TERM (pair n
+ * holds GDDR 2n and 2n+1):
+ *
+ * - [7:0]   PHY CA TX drive code (1 to 0x3F, 0 if not reported) of the even instance
+ * - [15:8]  DRAM CA termination offset (MR3, 0 to 3) of the even instance
+ * - [23:16] PHY CA TX drive code of the odd instance
+ * - [31:24] DRAM CA termination offset of the odd instance
+ *
+ * CA centering searches this drive and termination pair. Only meaningful when the instance's
+ * @ref TAG_GDDR_CA_CENTER_STATUS nibble is non-zero.
+ */
+#define TAG_GDDR_0_1_CA_DRV_TERM 111
+
+/** @brief GDDR 2 and 3 applied CA drive and termination, see @ref TAG_GDDR_0_1_CA_DRV_TERM. */
+#define TAG_GDDR_2_3_CA_DRV_TERM 112
+
+/** @brief GDDR 4 and 5 applied CA drive and termination, see @ref TAG_GDDR_0_1_CA_DRV_TERM. */
+#define TAG_GDDR_4_5_CA_DRV_TERM 113
+
+/** @brief GDDR 6 and 7 applied CA drive and termination, see @ref TAG_GDDR_0_1_CA_DRV_TERM. */
+#define TAG_GDDR_6_7_CA_DRV_TERM 114
 
 /** @} */ /* end of telemetry_tag group */
 
 /* Not a real tag, signifies the last tag in the list.
  * MUST be incremented if new tags are defined.
  */
-#define TAG_COUNT 99
+#define TAG_COUNT 115
 
 /** @brief Default periodic telemetry update interval in milliseconds. */
 #define TELEM_UPDATE_INTERVAL_DEFAULT_MS 100
