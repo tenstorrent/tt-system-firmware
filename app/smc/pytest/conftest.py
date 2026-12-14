@@ -12,6 +12,7 @@ import pytest
 sys.path.append(str(Path(__file__).resolve().parents[3] / "scripts"))
 
 import ccfgovr_utils
+import dal_utils
 import smc_test_recovery
 from e2e_smoke import DeviceAdapter, _prepare_and_launch_dut, wait_arc_boot
 
@@ -71,8 +72,27 @@ except ImportError:
         return DeviceAdapter(fwbundle)
 
 
+def _write_sep(request, title):
+    terminal = request.config.pluginmanager.get_plugin("terminalreporter")
+    if terminal is not None:
+        terminal.write_sep("=", title)
+
+
 @pytest.fixture(scope="session")
-def launched_arc_dut(unlaunched_dut, board_name, asic_id, skip_flash):
+def launched_arc_dut(request, unlaunched_dut, board_name, asic_id, skip_flash):
+    """
+    Launch the Zephyr DUT once per test session and return it.
+
+    Tests that flash the DUT once and then run many cases share this fixture
+    across every module in this directory.
+    """
+    # Session setup is reported under whichever test first requests it, so
+    # mark it off from that test's own output.
+    _write_sep(request, "DUT setup")
+    if skip_flash:
+        logger.info("Skipping ARC DUT flash (--skip-flash)")
+    else:
+        logger.info("Flashing ARC DUT")
     _prepare_and_launch_dut(
         unlaunched_dut,
         flash_mcuboot_bl2=True,
@@ -80,6 +100,7 @@ def launched_arc_dut(unlaunched_dut, board_name, asic_id, skip_flash):
         asic_id=asic_id,
         skip_flash=skip_flash,
     )
+    _write_sep(request, "DUT setup done")
     return unlaunched_dut
 
 
@@ -127,6 +148,17 @@ def arc_chip_dut(launched_arc_dut, asic_id):
     chip = wait_arc_boot(asic_id, timeout=15)
     del chip  # So we don't hold stale file descriptors
     return launched_arc_dut
+
+
+@pytest.fixture()
+def dal_chip(launched_arc_dut, asic_id):
+    """
+    Wait for SMC firmware to boot, then yield a tt-dal (session, tlb) for the
+    chip, closed when the test ends
+    """
+    dal_utils.wait_arc_boot(asic_id)
+    with dal_utils.open_chip(asic_id) as chip:
+        yield chip
 
 
 def pytest_exception_interact(node, call, report):

@@ -18,6 +18,7 @@ tests:
       pytest_root:
         - pytest/e2e_smoke.py
         - pytest/e2e_bh_mod.py
+        - pytest/e2e_tensix_reset.py
       pytest_args:
         - "--dut-scope=session"
         - "-m not stress"
@@ -76,6 +77,7 @@ tests:
       pytest_root:
         - pytest/e2e_bh_mod.py
         - pytest/e2e_stress.py
+        - pytest/e2e_tensix_reset.py
       pytest_args:
         - "--dut-scope=session"
         - "--log-cli-level=INFO"
@@ -95,6 +97,7 @@ tests:
       pytest_root:
         - pytest/e2e_smoke.py
         - pytest/e2e_bh_mod.py
+        - pytest/e2e_tensix_reset.py
       pytest_args:
         - "--dut-scope=session"
         - "-m not stress"
