@@ -9,6 +9,14 @@
  * It should be included by the MCUBoot image as well as the application image.
  */
 
+/*
+ * Keep the console TX ring at the binding default for production images. The
+ * board devicetree enlarges it for directly-booted tests and samples.
+ */
+&vuart0 {
+	tx-cap = <3036>;
+};
+
 /* Assign the partition labels MCUBoot expects */
 mcuboot: &cmfw {};
 

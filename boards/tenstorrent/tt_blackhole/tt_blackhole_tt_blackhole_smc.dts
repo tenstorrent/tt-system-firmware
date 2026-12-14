@@ -251,8 +251,16 @@
 	reg = <0x10000000 0x40000>; /* 256KB */
 };
 
+/*
+ * Directly-booted images (tests, samples) usually finish printing before a
+ * host console attaches, so the TX ring has to hold their whole output.
+ * Output past its capacity is dropped, so enlarge tx-cap for vuart.
+ * The production application keeps the binding default in
+ * app/smc/boards/tt_blackhole_smc_partitions.dtsi.
+ */
 &vuart0 {
 	status = "okay";
+	tx-cap = <7132>;
 };
 
 &vuart2 {
