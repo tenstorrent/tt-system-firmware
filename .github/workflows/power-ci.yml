@@ -5,13 +5,15 @@ name: Power CI
 #
 # Build firmware -> flash and reset -> run each workload under telemetry inside the board's tt-metal test image
 # (same container setup as metal.yml) -> one artifact per board. Kill switch: repository variable POWER_CI_ENABLED=false.
-# A pull_request run flashes the latest signed release instead of building: PR-controlled code never sees the
-# production signing key, and an unsigned build could not be flashed anyway (the boards' production MCUboot rejects
-# development-signed images, doc/develop/guides/signing_key_conflict.rst).
+# The release signing key lives in the OSPO Vault and is only used by release.yml on v* tags, so a build of this
+# workflow is unsigned (default test key). QB2 and Galaxy run the whole build. p150a and p300a carry the production
+# MCUboot, which rejects a test-key DMFW (doc/develop/guides/signing_key_conflict.rst): they run the build's SMC
+# firmware over the DMFW already on the board, and the flash step warns when that happens. A pull_request run
+# flashes the latest release instead of building, so PR code is never flashed.
 
 on:
   schedule:
-    - cron: "0 0 * * *"
+    - cron: "0 7 * * *"
   workflow_dispatch:
     inputs:
       firmware:
@@ -103,7 +105,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # workflow_dispatch supplies inputs; schedule and pull_request use the nightly defaults.
-          # pull_request flashes the latest release rather than a build of the PR (no signing key for PR code).
+          # pull_request flashes the latest release rather than a build of the PR (PR code is never flashed).
           # Inputs end up in command lines on the hardware runners: accept only what they can be.
           get() { local v="${!1}"; echo "${v:-$2}"; }
           FW="$(get IN_FIRMWARE main)"
@@ -155,10 +157,13 @@ jobs:
   build-fw:
     needs: should-run
     if: ${{ needs.should-run.outputs.firmware == 'main' }}
+    # build-fw.yml holds release-only *-signed jobs that ask for id-token:
+    # write. They do not run here (input sign is false), and no OSPO Vault
+    # role accepts these runs. The firmware built here is unsigned (OSPO-1396).
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/build-fw.yml
-    secrets:
-      # never for pull_request: should-run selects a release there, this is the backstop
-      SIGNATURE_KEY: ${{ github.event_name != 'pull_request' && secrets.SIGNATURE_KEY || '' }}
 
   # Boards with a Power CI runner (ci_boards.json power-ci-label), narrowed by the boards input
   generate-matrix:
@@ -193,7 +198,9 @@ jobs:
       fail-fast: false
       matrix:
         config: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
-    runs-on: ${{ matrix.config.power-ci-label }}
+    runs-on:
+      group: syseng
+      labels: ${{ matrix.config.power-ci-label }}
     timeout-minutes: 720
     container:
       image: ${{ matrix.config.metal-image }}
@@ -201,7 +208,9 @@ jobs:
         - /dev/hugepages-1G:/dev/hugepages-1G
         - /dev/hugepages:/dev/hugepages
         - /opt/tenstorrent/hf-models/:/opt/tenstorrent/hf-models/
-        - /opt/tenstorrent/kmd-builds/:/opt/tenstorrent/kmd-builds/
+        # Host kernel build tree, required to compile tt-kmd in-container (same as metal.yml).
+        - /lib/modules:/lib/modules:ro
+        - /usr/src:/usr/src:ro
       options: ${{ matrix.config.metal-options }}
     defaults:
       run:
@@ -229,23 +238,6 @@ jobs:
       POWER_CI_BURNIN_SECONDS: "300"
       TT_BURNIN_VERSION: v0.4.4
     steps:
-      - name: Select tt-kmd
-        run: |
-          sudo apt update || true
-          sudo apt install -y kmod
-          KO=/opt/tenstorrent/kmd-builds/${{ matrix.config.kmd_build }}/tenstorrent.ko
-          if [ -f "$KO" ]; then
-            sudo rmmod tenstorrent || true
-            if ! sudo insmod "$KO"; then
-              echo "::warning::could not load $KO; reloading the host's driver"
-              sudo modprobe tenstorrent
-            fi
-          else
-            echo "::warning::$KO not on this runner; keeping the host's driver"
-          fi
-          [ -e /sys/module/tenstorrent ] || { echo "::error::no tenstorrent driver loaded"; exit 1; }
-          echo "tt-kmd version: $(cat /sys/module/tenstorrent/version)"
-
       - name: Install ipmitool
         if: ${{ env.SYSTEM_POWER == 'ipmi' }}
         run: |
@@ -257,6 +249,12 @@ jobs:
         with:
           sparse-checkout: scripts
           sparse-checkout-cone-mode: false
+
+      # Same driver setup as metal.yml: build the board's kmd_build tag against the running kernel and load it.
+      - name: Build and load tt-kmd
+        run: |
+          sudo bash scripts/ci/build-and-load-kmd.sh "${{ matrix.config.kmd_build }}"
+          echo "tt-kmd version: $(cat /sys/module/tenstorrent/version)"
 
       - name: Set up tools venv
         run: |
@@ -310,6 +308,7 @@ jobs:
           [ -f "$BUNDLE" ] || { echo "::error::no fw_pack*.fwbundle to flash"; exit 1; }
           reset_board() { if [[ "$BOARD" == bh-galaxy* ]]; then tt-smi -glx_reset; else tt-smi -r; fi; }
           ready() { tt-smi -f /tmp/smi.json >/dev/null 2>&1; }
+          dmfw() { python3 -c "import json; d=json.load(open('/tmp/smi.json')); print(','.join(sorted({str(x.get('firmwares',{}).get('dm_app_fw')) for x in d.get('device_info',[])})))" 2>/dev/null || echo unknown; }
           # chips can still be initialising right after another job's reset: wait, reset once if needed
           for i in $(seq 1 6); do ready && break; echo "chips not ready yet (attempt $i)"; sleep 10; done
           if ! ready; then
@@ -318,6 +317,7 @@ jobs:
             for i in $(seq 1 18); do sleep 10; ready && break; done
             ready || { echo "::error::chips on $BOARD did not initialise after a reset"; exit 1; }
           fi
+          DM_BEFORE="$(dmfw)"
           ok=0
           for attempt in 1 2 3; do
             # a tt-flash worker that dies on an SPI error leaves the parent waiting forever: cap each attempt
@@ -332,6 +332,10 @@ jobs:
             [ "$i" = 18 ] && { echo "::error::chips did not come back after the reset"; exit 1; }
           done
           python3 -c "import json; d=json.load(open('/tmp/smi.json')); print('fw after flash:', sorted({str(x.get('firmwares',{}).get('fw_bundle_version')) for x in d.get('device_info',[])}))" || true
+          DM_AFTER="$(dmfw)"; echo "DMFW before/after: $DM_BEFORE / $DM_AFTER"
+          if [ "$POWER_CI_FIRMWARE" = main ] && [[ "$BOARD" != bh-galaxy* ]] && [ "$DM_AFTER" = "$DM_BEFORE" ]; then
+            echo "::warning::DMFW unchanged ($DM_AFTER): the production MCUboot on $BOARD rejected the test-key-signed build; SMC runs the build, DMC stays on the previous firmware"
+          fi
 
       - name: Record environment
         # One snapshot per board job (tt-smi, host, Galaxy BMC inventory and cabling); copied into every workload folder.
