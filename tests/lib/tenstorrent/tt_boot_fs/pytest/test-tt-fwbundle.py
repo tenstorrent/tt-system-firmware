@@ -7,7 +7,6 @@ import logging
 import pytest
 from intelhex import IntelHex
 import hashlib
-import requests
 import tempfile
 import tarfile
 import os
@@ -259,24 +258,11 @@ def workdir() -> Path:
         yield Path(tmpdirname)
 
 
-def download_fwbundle(out: Path, url: str):
-    """
-    Download a firmware bundle from a URL to the specified output path.
-    """
-    response = requests.get(url)
-    response.raise_for_status()
-    logger.info(f"Downloading firmware bundle from {url} to {out}")
-
-    with open(out, "wb") as f:
-        f.write(response.content)
-
-
-def test_fwbundle_extract(workdir: Path):
+def test_fwbundle_extract(workdir: Path, fwbundle_cache):
     """
     Validate that we can extract a bootfs tag from a firmware bundle.
     """
-    fwbundle_path = workdir / "fw_pack-19.1.0.fwbundle"
-    download_fwbundle(fwbundle_path, FWBUNDLE_URL)
+    fwbundle_path = fwbundle_cache(FWBUNDLE_URL)
     out_path = workdir / "mainimg.bin"
     tt_fwbundle.extract_bundle_binary(fwbundle_path, "P150A-1", "mainimg", out_path)
     assert out_path.exists(), "Extracted mainimg binary does not exist"
@@ -295,12 +281,11 @@ def test_fwbundle_extract(workdir: Path):
     )
 
 
-def test_fwbundle_create(workdir: Path):
+def test_fwbundle_create(workdir: Path, fwbundle_cache):
     """
     Validate that we can create a firmware bundle from bootfs images.
     """
-    fwbundle_path = workdir / "fw_pack-19.1.0.fwbundle"
-    download_fwbundle(fwbundle_path, FWBUNDLE_URL)
+    fwbundle_path = fwbundle_cache(FWBUNDLE_URL)
     # Manually extract the image using tar
     bootfs_dict = {}
     os.mkdir(workdir / "extracted")
@@ -371,12 +356,11 @@ def test_fwbundle_create(workdir: Path):
             )
 
 
-def test_fwbundle_diff(workdir: Path):
+def test_fwbundle_diff(workdir: Path, fwbundle_cache):
     """
     Validate that we can diff two firmware bundles.
     """
-    fwbundle_path = workdir / "fw_pack-19.1.0.fwbundle"
-    download_fwbundle(fwbundle_path, FWBUNDLE_URL)
+    fwbundle_path = fwbundle_cache(FWBUNDLE_URL)
     # Create a copy of the firmware bundle
     fwbundle_copy_path = workdir / "fw_pack-19.1.0-copy.fwbundle"
     with open(fwbundle_path, "rb") as src, open(fwbundle_copy_path, "wb") as dst:
@@ -386,34 +370,30 @@ def test_fwbundle_diff(workdir: Path):
         "Diff of identical bundles should show no differences"
     )
     # Download a different firmware bundle
-    fwbundle_diff_path = workdir / "fw_pack-19.1.0-rc1.fwbundle"
-    download_fwbundle(fwbundle_diff_path, FWBUNDLE_DIFF_URL)
+    fwbundle_diff_path = fwbundle_cache(FWBUNDLE_DIFF_URL)
     # Diff should show differences
     assert tt_fwbundle.diff_fw_bundles(fwbundle_path, fwbundle_diff_path) != os.EX_OK, (
         "Diff of different bundles should show differences"
     )
 
 
-def test_bundle_metadata(workdir: Path):
+def test_bundle_metadata(workdir: Path, fwbundle_cache):
     """
     Validate that the bundle metadata parser works
     """
-    fwbundle_path = workdir / "fw_pack-19.1.0.fwbundle"
-    download_fwbundle(fwbundle_path, FWBUNDLE_URL)
+    fwbundle_path = fwbundle_cache(FWBUNDLE_URL)
     json = tt_fwbundle.bundle_metadata(fwbundle_path, board="P150A-1")
     assert json == EXPECTED_P150A_JSON, (
         "Listed firmware bundle JSON does not match expected value"
     )
 
 
-def test_combine_fwbundle(workdir: Path):
+def test_combine_fwbundle(workdir: Path, fwbundle_cache):
     """
     Validate that we can combine multiple firmware bundles.
     """
-    fwbundle_path1 = workdir / "fw_pack-19.1.0.fwbundle"
-    download_fwbundle(fwbundle_path1, FWBUNDLE_URL)
-    fwbundle_path2 = workdir / "fw_pack-19.1.0-rc1.fwbundle"
-    download_fwbundle(fwbundle_path2, FWBUNDLE_DIFF_URL)
+    fwbundle_path1 = fwbundle_cache(FWBUNDLE_URL)
+    fwbundle_path2 = fwbundle_cache(FWBUNDLE_DIFF_URL)
     combined_fwbundle_path = workdir / "fw_pack-combined.fwbundle"
     tt_fwbundle.combine_fw_bundles(
         [fwbundle_path1, fwbundle_path2], combined_fwbundle_path

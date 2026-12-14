@@ -10,6 +10,7 @@ import os
 import pykwalify.core
 import pytest
 import requests
+import shutil
 import sys
 import tarfile
 import types
@@ -444,7 +445,7 @@ def test_tt_boot_fs_gen_yaml(tmp_path: Path):
     assert generated_yaml == expected_yaml, "Generated yaml differs from expected yaml"
 
 
-def test_update_bar4_size(tmp_path: Path):
+def test_update_bar4_size(tmp_path: Path, fwbundle_cache):
     """
     Tests that BAR4 can be resized by scripts/update_bar4_size.py.
     """
@@ -458,12 +459,8 @@ def test_update_bar4_size(tmp_path: Path):
     input_path = tmp_path / "input.fwbundle"
     output_path = input_path
 
-    print(f"Downloading v{version} firmware bundle from {url}...")
-
-    response = requests.get(url)
-    response.raise_for_status()
-    with open(input_path, "wb") as f:
-        f.write(response.content)
+    # Work on a private copy; the cached bundle is shared between tests
+    shutil.copy(fwbundle_cache(url), input_path)
 
     print("Updating BAR4 size for P100A-1 to 0 MiB...")
 
@@ -482,7 +479,7 @@ def test_update_bar4_size(tmp_path: Path):
     )
 
 
-def test_tensix_disable(tmp_path: Path):
+def test_tensix_disable(tmp_path: Path, fwbundle_cache):
     """
     Tests that Tensix disable count can be updated by scripts/update_tensix_disable_count.py.
     """
@@ -496,12 +493,8 @@ def test_tensix_disable(tmp_path: Path):
     input_path = tmp_path / "input.fwbundle"
     output_path = tmp_path / "output.fwbundle"
 
-    print(f"Downloading v{version} firmware bundle from {url}...")
-
-    response = requests.get(url)
-    response.raise_for_status()
-    with open(input_path, "wb") as f:
-        f.write(response.content)
+    # Work on a private copy; the cached bundle is shared between tests
+    shutil.copy(fwbundle_cache(url), input_path)
 
     print("Updating Tensix Disable Count for P150A-1 to 2...")
 
