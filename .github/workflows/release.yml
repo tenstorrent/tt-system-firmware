@@ -146,6 +146,10 @@ jobs:
     needs: [prepare-release]
     # The *-signed jobs of build-fw.yml read the firmware signing key from
     # the OSPO Vault in environment firmware-signing (OSPO-1396).
+    # With sign: true, build-fw.yml also builds the firmware with the test
+    # key (artifacts testkey-firmware-<board> and combined-fwbundle-testkey)
+    # for release-validation.yml. publish-release must never download those:
+    # the test-key bundle is not a release asset.
     permissions:
       contents: read
       id-token: write

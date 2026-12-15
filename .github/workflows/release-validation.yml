@@ -8,6 +8,12 @@ name: Release-Validation
 # the latest successful release.yml run. A manual run can name the release tag
 # instead. A `workflow_run` trigger starts only from the copy of this file on
 # the default branch.
+#
+# release.yml builds two combined bundles: combined-fwbundle, signed with the
+# release key, and combined-fwbundle-testkey, signed with the test key. A
+# board uses combined-fwbundle unless it sets "release-validation-bundle" in
+# ci_boards.json. The test-key bundle is the same source built with the test
+# key. It is a workflow artifact only, never a release asset.
 on:
   workflow_run:
     workflows:
@@ -108,6 +114,14 @@ jobs:
             exit 1
           fi
           echo "Using combined-fwbundle from release.yml run $run_id."
+          # Not an error here: only the boards that set
+          # "release-validation-bundle" need it. Those jobs fail at the
+          # download, before they flash anything.
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?name=combined-fwbundle-testkey" \
+                    --jq '[.artifacts[] | select(.expired | not)] | length')
+          if [ "$found" -eq 0 ]; then
+            echo "::warning::release.yml run $run_id has no unexpired combined-fwbundle-testkey artifact. Boards that use the test-key bundle will fail."
+          fi
           echo "run-id=$run_id" | tee -a "$GITHUB_OUTPUT"
 
   # Use boards that set "release-validation-label" in ci_boards.json and
@@ -276,7 +290,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           # The bundle is an artifact of the release.yml run, not of this run.
-          name: combined-fwbundle
+          # A board can name the test-key bundle in ci_boards.json.
+          name: ${{ matrix.config.release-validation-bundle || 'combined-fwbundle' }}
           run-id: ${{ needs.find-bundle.outputs.run-id }}
           github-token: ${{ github.token }}
           path: ${{ env.HOME }}
@@ -298,6 +313,7 @@ jobs:
           source .env/bin/activate
           # If tt-flash fails this step fails before the reset below
           # and the chip keeps running the firmware it already has.
+          ls -l $HOME/fw_pack-*.fwbundle
           tt-flash $HOME/fw_pack-*.fwbundle --force
           tt-smi -r
 
