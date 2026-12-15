@@ -177,7 +177,8 @@ for d in $(seq 0 $((NUM_DEVICES - 1))); do
 		dev_dir="$LOG_DIR_ABS/dev$d"
 		rm -rf "$dev_dir"
 		mkdir -p "$dev_dir/profiler" "$dev_dir/logs"
-		env_vars+=("TT_METAL_PROFILER_DIR=$dev_dir/profiler" "TT_METAL_LOGS_PATH=$dev_dir/logs")
+		env_vars+=("TT_METAL_PROFILER_DIR=$dev_dir/profiler"
+			"TT_METAL_LOGS_PATH=$dev_dir/logs")
 	fi
 	env "${env_vars[@]}" "$BIN" "${BIN_ARGS[@]}" > "$LOG_DIR/dev${d}.log" 2>&1 &
 	pids+=($!)

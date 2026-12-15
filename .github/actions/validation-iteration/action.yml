@@ -1,0 +1,396 @@
+name: Release validation iteration
+description: >
+  Run one iteration of the release validation tests on a board that is
+  already flashed. The calling job must provide the items below.
+
+  Environment variables set on the job: HOME (the tt-metal directory),
+  ARCH_NAME, NUM_DEVICES, PCIE_TEST_LOOPS, ETH_TEST_RUNS, and, for boards
+  that need it, SINGLE_CHIP_MESH_GRAPH_DESC.
+
+  Files: "tt-system-firmware" checked out in the workspace, and a venv with
+  tt-smi at $HOME/.env.
+
+  The calling step sets "timeout-minutes" for the whole iteration. A
+  composite step has no "timeout-minutes" of its own, so each long step here
+  uses the GNU coreutils "timeout" command as its shell. Exit code 124 means
+  that "timeout" stopped the step with TERM. Exit code 137 means that the
+  step ignored TERM and "timeout" sent KILL after the --kill-after time.
+
+inputs:
+  board:
+    description: Board name from ci_boards.json, for example quietbox2.
+    required: true
+  iteration:
+    description: Iteration number. It names the log directory and the artifacts.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Set the log directory
+      shell: bash
+      run: |
+        # Every iteration writes to its own directory, because all iterations
+        # run in one job.
+        echo "ITER_DIR=/tmp/deploy-logs/iter-${{ inputs.iteration }}" >> "$GITHUB_ENV"
+
+    - name: Reset devices
+      shell: bash
+      working-directory: ${{ env.HOME }}
+      run: |
+        # Start every iteration from a clean chip state.
+        source .env/bin/activate
+        tt-smi -r
+
+    - id: keepalive
+      name: Start network keepalive
+      shell: bash
+      working-directory: ${{ env.HOME }}
+      run: |
+        # Keep the network alive by periodically pulling tenstorrent.com.
+        # This prevents a bug in the container runtime where the network interface can
+        # drop after a period of inactivity, which would cause our tests to fail.
+        echo "while true; do curl --no-progress-meter -o /dev/null https://tenstorrent.com; sleep 10; done" > /tmp/network-keepalive
+        chmod +x /tmp/network-keepalive
+        /tmp/network-keepalive &
+        echo "Network keepalive started."
+        mkdir -p "$ITER_DIR"
+
+    - name: PCIe test (tt-smi -r)
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      # 180 minutes.
+      shell: timeout --kill-after=2m 180m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      run: |
+        # GitHub Actions cannot nest steps, so every loop is a set of log
+        # groups. Run all loops even after a failure so every bad reset or
+        # link is logged, then fail the step if anything failed.
+        source .env/bin/activate
+        # Every mem_bench process gets its own device and cache. A board
+        # that needs a mesh graph descriptor for a single visible device
+        # sets one in ci_boards.json.
+        isolation_flags=(--separate-cache --single-visible-device)
+        if [ -n "$SINGLE_CHIP_MESH_GRAPH_DESC" ]; then
+          isolation_flags+=(--mesh-graph-desc "$HOME/$SINGLE_CHIP_MESH_GRAPH_DESC")
+        fi
+        rc=0
+        for i in $(seq 1 "$PCIE_TEST_LOOPS"); do
+          echo "::group::PCIe test loop $i: smi reset"
+          tt-smi -r || { echo "::error::tt-smi -r failed in loop $i"; rc=1; }
+          echo "::endgroup::"
+
+          echo "::group::PCIe test loop $i: link width and gen"
+          LOG_DIR=$ITER_DIR/pcie-test/$i/pci-width \
+            python3 "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/check_lspci.py" \
+            --board "${{ inputs.board }}" \
+            || { echo "::error::check_lspci failed in loop $i"; rc=1; }
+          echo "::endgroup::"
+
+          echo "::group::PCIe test loop $i: read test"
+          LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-read \
+            bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
+            "${isolation_flags[@]}" \
+            ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
+            --benchmark_repetitions=20 \
+            --benchmark_filter='Device Reading Host/size:1073741824/page_size:32768/readers:1/writers:0/host_copy:0/iterations:5/manual_time' \
+            || { echo "::error::PCIe read test failed in loop $i"; rc=1; }
+          echo "::endgroup::"
+
+          echo "::group::PCIe test loop $i: write test"
+          LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-write \
+            bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
+            "${isolation_flags[@]}" \
+            ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
+            --benchmark_repetitions=20 \
+            --benchmark_filter='Device Writing Host/size:1073741824/page_size:32768/readers:0/writers:1/host_copy:0/iterations:5/manual_time' \
+            || { echo "::error::PCIe write test failed in loop $i"; rc=1; }
+          echo "::endgroup::"
+        done
+        exit $rc
+
+    - name: PCIe test (tt-smi -glx_reset)
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && contains(inputs.board, 'galaxy') }}
+      # 180 minutes.
+      shell: timeout --kill-after=2m 180m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      run: |
+        # A galaxy runs this step after the "PCIe test (tt-smi -r)" step.
+        # The loop is the same, but the reset is -glx_reset.
+        source .env/bin/activate
+        isolation_flags=(--separate-cache --single-visible-device)
+        if [ -n "$SINGLE_CHIP_MESH_GRAPH_DESC" ]; then
+          isolation_flags+=(--mesh-graph-desc "$HOME/$SINGLE_CHIP_MESH_GRAPH_DESC")
+        fi
+        rc=0
+        for i in $(seq 1 "$PCIE_TEST_LOOPS"); do
+          echo "::group::PCIe test loop $i: smi reset"
+          tt-smi -glx_reset || { echo "::error::tt-smi -glx_reset failed in loop $i"; rc=1; }
+          echo "::endgroup::"
+
+          echo "::group::PCIe test loop $i: link width and gen"
+          LOG_DIR=$ITER_DIR/pcie-test/$i/pci-width \
+            python3 "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/check_lspci.py" \
+            --board "${{ inputs.board }}" \
+            || { echo "::error::check_lspci failed in loop $i"; rc=1; }
+          echo "::endgroup::"
+
+          echo "::group::PCIe test loop $i: read test"
+          LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-read \
+            bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
+            "${isolation_flags[@]}" \
+            ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
+            --benchmark_repetitions=20 \
+            --benchmark_filter='Device Reading Host/size:1073741824/page_size:32768/readers:1/writers:0/host_copy:0/iterations:5/manual_time' \
+            || { echo "::error::PCIe read test failed in loop $i"; rc=1; }
+          echo "::endgroup::"
+
+          echo "::group::PCIe test loop $i: write test"
+          LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-write \
+            bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
+            "${isolation_flags[@]}" \
+            ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
+            --benchmark_repetitions=20 \
+            --benchmark_filter='Device Writing Host/size:1073741824/page_size:32768/readers:0/writers:1/host_copy:0/iterations:5/manual_time' \
+            || { echo "::error::PCIe write test failed in loop $i"; rc=1; }
+          echo "::endgroup::"
+        done
+        exit $rc
+
+    - name: DRAM random sizes test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      # 60 minutes.
+      shell: timeout --kill-after=2m 60m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      env:
+        DRAM_TEST_EDC_CHECK: 1
+        DRAM_TEST_MBYTES: 4080
+        DRAM_TEST_LOOPS: 1
+        DRAM_TEST_CHUNK_BYTES: 16384
+        DRAM_TEST_TRANSFER_LEN_MODE: 2
+        DRAM_TEST_ACCESS_MODE: 0
+      run: |
+        python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
+          -l $ITER_DIR/dram_random_sizes_gtest.log -o $ITER_DIR/dram_random_sizes.json
+
+    - name: DRAM address hopping
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      # 60 minutes.
+      shell: timeout --kill-after=2m 60m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      env:
+        DRAM_TEST_EDC_CHECK: 1
+        DRAM_TEST_MBYTES: 4080
+        DRAM_TEST_LOOPS: 1
+        DRAM_TEST_FAST: 1
+        DRAM_TEST_CHUNK_BYTES: 64
+        DRAM_TEST_TRANSFER_LEN_MODE: 0
+        DRAM_TEST_ACCESS_MODE: 1
+      run: |
+        python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
+          -l $ITER_DIR/dram_random_access_gtest.log -o $ITER_DIR/dram_random_access.json
+
+    - name: DRAM fixed BW test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      # 60 minutes.
+      shell: timeout --kill-after=2m 60m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      env:
+        DRAM_TEST_EDC_CHECK: 1
+        DRAM_TEST_MBYTES: 4080
+        DRAM_TEST_LOOPS: 1
+        DRAM_TEST_CHUNK_BYTES: 65536 # 64 KiB chunks
+        DRAM_TEST_TRANSFER_LEN_MODE: 0 # fixed chunk size
+        DRAM_TEST_ACCESS_MODE: 0
+      run: |
+        python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
+          -l $ITER_DIR/dram_fixed_bw_gtest.log -o $ITER_DIR/dram_fixed_bw.json
+
+    - name: DRAM retention test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      # Each loop takes about 1 minute. The limit is 20 minutes.
+      shell: timeout --kill-after=2m 20m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      env:
+        RETENTION_LOOPS: 5
+        RETENTION_PATTERNS: 2
+        PYTHONUNBUFFERED: 1
+      run: |
+        # Run all loops even after a failure, then fail the step if
+        # anything failed. Every loop writes to its own output directory.
+        rc=0
+        for i in $(seq 1 "$RETENTION_LOOPS"); do
+          echo "::group::Retention test loop $i"
+          RETENTION_OUT_DIR="$ITER_DIR/dram_retention/$i" \
+            python -m pytest tests/dram/test_dram_retention.py::test_gddr_retention -s \
+            || { echo "::error::Retention test failed in loop $i"; rc=1; }
+          echo "::endgroup::"
+
+          # Reset between loops only. The venv with tt-smi is activated in a
+          # subshell so that "python" above stays the metal python.
+          if [ "$i" -lt "$RETENTION_LOOPS" ]; then
+            echo "::group::Retention test loop $i: smi reset"
+            ( source .env/bin/activate && tt-smi -r ) \
+              || { echo "::error::tt-smi -r failed after loop $i"; rc=1; }
+            echo "::endgroup::"
+          fi
+        done
+        exit $rc
+
+    - name: DRAM ACT pattern test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      # The alias error depends on the boot, so one clean run clears one
+      # boot only. Run the c3 screen and the all-controllers screen, reset,
+      # then run the all-controllers screen again on the new boot.
+      # - c3 screen: about 10.3 minutes. A self-test, 300 s on ctrl 3, then
+      #   300 s on all 8 ctrls. The pytest timeout marker is 1200 s.
+      # - all-controllers screen: about 27 minutes. A self-test, then 300 s
+      #   each on all 8 ctrls and on ctrls 7, 3, 4 and 0 alone. The pytest
+      #   timeout marker is 3600 s.
+      # A hit skips the rest of a screen. The step takes about 65 minutes.
+      # The limit is 105 minutes.
+      shell: timeout --kill-after=2m 105m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      env:
+        PYTHONUNBUFFERED: 1
+      run: |
+        # The screens ignore the other ACT_* and STRESS_* settings and test
+        # all chips. A screen fails with the miscompares listed, or if the
+        # self-test cannot find its planted bit 26 alias (a setup fault).
+        # Run both screens even after a failure, then fail the step.
+        rc=0
+        echo "::group::ACT c3 screen"
+        STRESS_OUT_DIR="$ITER_DIR/dram_act" \
+          python -m pytest tests/dram/test_dram_act_patterns.py::test_dram_act_c3_screen \
+          -s -q -p no:randomly \
+          || { echo "::error::ACT c3 screen failed"; rc=1; }
+        echo "::endgroup::"
+
+        echo "::group::ACT all-controllers screen"
+        STRESS_OUT_DIR="$ITER_DIR/dram_act_all" \
+          python -m pytest tests/dram/test_dram_act_patterns.py::test_dram_act_all_ctrls_screen \
+          -s -q -p no:randomly \
+          || { echo "::error::ACT all-controllers screen failed"; rc=1; }
+        echo "::endgroup::"
+
+        # If the reset fails, the board is not healthy: stop before the
+        # screen on the new boot. The venv with tt-smi is activated in a subshell so
+        # that "python" stays the metal python.
+        echo "::group::ACT smi reset"
+        ( source .env/bin/activate && tt-smi -r ) \
+          || { echo "::error::tt-smi -r failed"; exit 1; }
+        echo "::endgroup::"
+
+        echo "::group::ACT all-controllers screen after reset"
+        STRESS_OUT_DIR="$ITER_DIR/dram_act_all_after_reset" \
+          python -m pytest tests/dram/test_dram_act_patterns.py::test_dram_act_all_ctrls_screen \
+          -s -q -p no:randomly \
+          || { echo "::error::ACT all-controllers screen after reset failed"; rc=1; }
+        echo "::endgroup::"
+        exit $rc
+
+    - name: DRAM unary BW test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      # 60 minutes.
+      shell: timeout --kill-after=2m 60m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      env:
+        TT_LOGGER_LEVEL: error
+      run: |
+        export LOG_DIR="$ITER_DIR/dram_unary_devices"
+        # --count is provided by pytest-repeat
+        # The unary test does not support slow dispatch mode
+        # Every process gets its own device, cache, profiler and log dirs.
+        isolation_flags=(--separate-cache --single-visible-device --separate-profiler-logs)
+        if [ -n "$SINGLE_CHIP_MESH_GRAPH_DESC" ]; then
+          isolation_flags+=(--mesh-graph-desc "$HOME/$SINGLE_CHIP_MESH_GRAPH_DESC")
+        fi
+        rc=0
+        bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
+          --fast-dispatch --hide-build-logs "${isolation_flags[@]}" \
+          python --num-devices "$NUM_DEVICES" -- \
+          -m pytest -s tests/tt_metal/tt_metal/data_movement/python/test_data_movement.py \
+          --confcutdir=tests/tt_metal/tt_metal/data_movement/python \
+          --arch=blackhole --verbose-log --report \
+          --gtest-filter='DRAMPacketSizes:*DRAMCoreLocations:*DRAMChannels:*DRAMDirectedIdeal' \
+          --count=100 || rc=$?
+        # The test ignores the exit status of the gtest binary, so a skipped
+        # suite only shows up later as a missing profiler log. Grep the log
+        # to detect a skip and fail the step.
+        if grep -qE 'SKIPPED|Fast Dispatch Mode' "$LOG_DIR"/dev*.log; then
+          echo "::error::gtest skipped tests in the data movement run"
+          grep -hE 'SKIPPED|Fast Dispatch Mode' "$LOG_DIR"/dev*.log | sort | uniq -c
+          rc=1
+        fi
+        exit $rc
+
+    - name: Ethernet DRAM data integrity test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      # 5 minutes for each of the ETH_TEST_RUNS runs. The limit is 50 minutes.
+      shell: timeout --kill-after=2m 50m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      env:
+        # The test reads decimal values only. 4278026240 is 0xFEFD8000.
+        ETH_TEST_END_ADDR: 4278026240
+      run: |
+        rc=0
+        for run in $(seq 1 "$ETH_TEST_RUNS"); do
+          python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
+            -t DataIntegrityDram -q \
+            -f $ITER_DIR/eth_dram_gtest-$run.log -o $ITER_DIR/eth_dram-$run.json || rc=1
+        done
+        exit $rc
+
+    - name: Ethernet bidir BW test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      # The ETH_TEST_RUNS runs over all links on a 32-chip galaxy do not
+      # fit in 5 minutes. The limit is 90 minutes.
+      shell: timeout --kill-after=2m 90m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      env:
+        TT_METAL_SLOW_DISPATCH_MODE: 1
+      run: |
+        rc=0
+        for run in $(seq 1 "$ETH_TEST_RUNS"); do
+          python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
+            -t BandwidthBidir \
+            -f $ITER_DIR/eth-bw-$run.log \
+            -o $ITER_DIR/eth-bw-$run.json || rc=1
+        done
+        exit $rc
+
+    - name: Upload test output
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: release-validation-${{ inputs.board }}-iter${{ inputs.iteration }}-output
+        path: /tmp/deploy-logs/iter-${{ inputs.iteration }}
+
+    - name: Upload DRAM BW output
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: dram-bw-${{ inputs.board }}-iter${{ inputs.iteration }}-output
+        path: /tmp/deploy-logs/iter-${{ inputs.iteration }}/dram_unary_devices
+
+    - name: Clean up
+      if: ${{ always() }}
+      shell: bash
+      run: |
+        kill $(pgrep -f network-keepalive) || true
+
+    - name: Reset devices after the tests
+      if: ${{ always() }}
+      shell: bash
+      working-directory: ${{ env.HOME }}
+      run: |
+        # A step timeout only kills the host side (and, in a container job,
+        # not always even that): kernels keep running on the tensix and eth
+        # cores until the chip is reset. Never hand the board to the next
+        # iteration in that state.
+        # Kill anything still holding /dev/tenstorrent, then reset. If the
+        # reset fails the step fails, so a sick board is noticed here.
+        pkill -TERM -f 'mem_bench|test_runner.py|pytest' || true
+        sleep 5
+        pkill -KILL -f 'mem_bench|test_runner.py|pytest' || true
+        source .env/bin/activate || true
+        tt-smi -r
