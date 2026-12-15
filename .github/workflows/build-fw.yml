@@ -5,7 +5,10 @@ on:
     inputs:
       # true only from release.yml on a v* tag push. Then the *-signed jobs
       # run and read the firmware signing key from the OSPO Vault (OSPO-1396).
-      # All other runs build unsigned firmware, as before.
+      # All other runs build firmware with the default test key only, as
+      # before. A sign: true run builds that test-key firmware too, and a
+      # second combined bundle from it (build-combined-fwbundle-testkey), for
+      # the release validation boards that are tested with the test key.
       sign:
         type: boolean
         default: false
@@ -56,8 +59,10 @@ jobs:
         run: |
           echo "boards=$(jq -c '.' .github/boards.json)" | tee -a $GITHUB_OUTPUT
 
+  # Firmware signed with the default test key. It runs on every event. In a
+  # sign: true run its artifacts are named testkey-firmware-<board>, because
+  # build-signed owns the firmware-<board> names there.
   build:
-    if: ${{ !inputs.sign }}
     runs-on: ubuntu-24.04
     needs: genboards
     strategy:
@@ -128,7 +133,7 @@ jobs:
       - name: Upload firmware assets
         uses: actions/upload-artifact@v4
         with:
-          name: firmware-${{ matrix.board }}
+          name: ${{ inputs.sign && 'testkey-firmware' || 'firmware' }}-${{ matrix.board }}
           path: |
             build-${{ matrix.board }}/update.fwbundle
             build-${{ matrix.board }}/**/.config
@@ -702,9 +707,13 @@ jobs:
 
   build-combined-fwbundle:
     runs-on: ubuntu-24.04
-    # Exactly one of build and build-signed runs; the other is skipped.
+    # The firmware-<board> artifacts come from build-signed in a sign: true
+    # run, and from build in every other run.
     needs: [build, build-signed]
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build-signed.result == 'success') }}
+    if: >-
+      ${{ !cancelled()
+      && (inputs.sign && needs.build-signed.result == 'success'
+          || !inputs.sign && needs.build.result == 'success') }}
     outputs:
       combined-fwbundle-artifact: ${{ steps.set_combined_fwbundle_output.outputs.combined_fwbundle_artifact }}
     steps:
@@ -734,6 +743,45 @@ jobs:
 
       - id: set_combined_fwbundle_output
         run: echo "combined_fwbundle_artifact=combined-fwbundle" >> $GITHUB_OUTPUT
+
+  # Release runs only (sign: true): the combined bundle of the test-key
+  # firmware from the build job. It is a workflow artifact for
+  # release-validation.yml and nothing else: release.yml does not download it,
+  # so it is never attached to the release. The file name ends in -testkey so
+  # that it cannot be mistaken for the release bundle.
+  build-combined-fwbundle-testkey:
+    runs-on: ubuntu-24.04
+    needs: [build]
+    if: ${{ inputs.sign }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tt-system-firmware
+
+      - name: Download test-key firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: testkey-firmware-*
+          path: tt-system-firmware
+
+      - name: Build Combined Test-Key Firmware Bundle
+        shell: bash
+        run: |
+          pip install pykwalify intelhex imgtool
+          BUNDLE_TEMP_PREFIX="$PWD/tt-system-firmware/testkey-firmware-" \
+            ./tt-system-firmware/scripts/build-combined-fwbundle.sh
+          for f in fw_pack-*.fwbundle; do
+            mv "$f" "${f%.fwbundle}-testkey.fwbundle"
+          done
+          ls -l fw_pack-*-testkey.fwbundle
+
+      - name: Upload Combined Test-Key Firmware Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          if-no-files-found: error
+          name: combined-fwbundle-testkey
+          path: |
+            fw_pack-*-testkey.fwbundle
 
   build-bh-flm:
     runs-on: ubuntu-24.04
