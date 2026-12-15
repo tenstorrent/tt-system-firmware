@@ -59,6 +59,7 @@ enum targ_freq_reason {
 	limit_reason_fmin, /**< The aiclk was arbitrated below fmin, and therefore was set to fmin*/
 	limit_reason_sweep,  /**< The aiclk is random due to sweep being enabled*/
 	limit_reason_forced, /**< The aiclk is forced*/
+	limit_reason_galaxy_power, /**< Galaxy input power ceiling */
 };
 
 /**

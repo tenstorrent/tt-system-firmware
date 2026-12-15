@@ -7,6 +7,7 @@
 #include "aiclk_ppm.h"
 #include "cat.h"
 #include "dvfs.h"
+#include "galaxy_power.h"
 #include "telemetry.h"
 #include "throttler.h"
 #include "voltage.h"
@@ -165,6 +166,17 @@ void CalculateTargAiclk(void)
 	if (aiclk_ppm.reset_safe && aiclk_ppm.targ_freq > AICLK_RESET_SAFE_FREQ) {
 		aiclk_ppm.targ_freq = AICLK_RESET_SAFE_FREQ;
 	}
+
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	/* Apply the system power ceiling after all original AICLK policy. */
+	uint32_t power_limit = galaxy_power_aiclk_limit();
+
+	if (aiclk_ppm.targ_freq > power_limit) {
+		aiclk_ppm.targ_freq = power_limit;
+		info.reason = limit_reason_galaxy_power;
+		info.arbiter = 0U;
+	}
+#endif
 
 	aiclk_ppm.lim_arb_info = info;
 	sys_trace_named_event("targ_freq_update", aiclk_ppm.targ_freq,

@@ -298,6 +298,26 @@ enum CMFWSMBusReg {
 	 * this ping request.
 	 */
 	CMFW_SMBUS_PING_V2 = 0x2A,
+
+	/**
+	 * @brief Galaxy BMC power-control register with readback on the same command.
+	 *
+	 * Block write/block read (without PEC). The write and response each carry a
+	 * 4-byte little-endian value. Bits 15:0 are measured power and bits 31:16
+	 * are the requested power limit, both unsigned watts per ASIC. The BMC
+	 * performs the normalization. Each Galaxy write delivers one new sample;
+	 * readback returns the stored register without updating the controller.
+	 * On other boards the value is retained for readback only.
+	 */
+	CMFW_SMBUS_BMC_POWER_LIMIT_WRITE = 0x2B,
+
+	/**
+	 * @brief Reserved experimental readback code. No handler is registered.
+	 *
+	 * Readback uses the block response of @ref CMFW_SMBUS_BMC_POWER_LIMIT_WRITE.
+	 */
+	CMFW_SMBUS_BMC_POWER_LIMIT_READ = 0x2C,
+
 	/**
 	 * @brief Test read from CMFW scratch register.
 	 *
