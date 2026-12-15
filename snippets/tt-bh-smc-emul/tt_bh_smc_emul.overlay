@@ -1,0 +1,111 @@
+/*
+ * Copyright (c) 2026 Tenstorrent AI ULC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Emulated BH SMC peripherals for builds that run lib/tenstorrent/bh_arc
+ * without real SMC hardware (native_sim, or a DMC dev board with the SMC
+ * emulated in-process), so its DEVICE_DT_GET nodelabels always resolve.
+ * The /dma and /spi@200 paths match the native_sim emulators, which these
+ * nodes extend on that board.
+ *
+ * Applied by the tt-bh-smc-emul snippet. Consumers must still provide a
+ * fwtable node, since its flash-dev is board specific.
+ */
+
+#include <mem.h>
+#include <tenstorrent/tt_bh_reset_emul.dtsi>
+
+/ {
+	efuse: efuse {
+		compatible = "tenstorrent,bh-efuse-emul";
+		status = "okay";
+	};
+
+	pll0: pll0 {
+		compatible = "tenstorrent,clock-control-emul";
+		status = "okay";
+	};
+
+	pll1: pll1 {
+		compatible = "tenstorrent,clock-control-emul";
+		status = "okay";
+	};
+
+	pll3: pll3 {
+		compatible = "tenstorrent,clock-control-emul";
+		status = "okay";
+	};
+
+	pll4: pll4 {
+		compatible = "tenstorrent,clock-control-emul";
+		status = "okay";
+	};
+
+	gpio1: gpio1 {
+		compatible = "zephyr,gpio-emul";
+		status = "okay";
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	gpio3: gpio3 {
+		compatible = "zephyr,gpio-emul";
+		status = "okay";
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+
+	dma0: dma {
+		compatible = "zephyr,dma-emul";
+		status = "okay";
+		#dma-cells = <1>;
+		dma-channels = <1>;
+		stack-size = <4096>;
+	};
+
+	dma1: noc_dma {
+		status = "okay";
+	};
+
+	pvt: pvt {
+		compatible = "tenstorrent,bh-pvt-emul";
+		num_pd = <16>;
+		num_vm = <8>;
+		num_ts = <8>;
+		pd-raw = <15300>; /* ~1200 MHz */
+		vm-raw = <11795>; /* ~0.95 V */
+		ts-raw = <1142>;  /* ~25 C */
+		status = "okay";
+	};
+
+	wdt0: wdt0 {
+		compatible = "tenstorrent,bh-watchdog";
+		status = "okay";
+	};
+
+	msgqueue_info: scratch-reg@8003042c {
+		compatible = "tenstorrent,scratch-reg";
+		reg = <0x8003042c 0x4>;
+		status = "okay";
+	};
+
+	emul_spi: spi@200 {
+		compatible = "zephyr,spi-emul-controller";
+		status = "okay";
+		clock-frequency = <50000000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		reg = <0x200 4>;
+
+		/* No emulator backs this flash, so it never becomes ready. */
+		spi_flash: flash@0 {
+			compatible = "jedec,spi-nor";
+			status = "okay";
+			reg = <0>;
+			spi-max-frequency = <50000000>;
+			jedec-id = [20 bb 20];
+			size = <DT_SIZE_M(512)>;
+		};
+	};
+};

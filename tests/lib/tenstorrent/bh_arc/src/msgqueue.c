@@ -47,7 +47,7 @@ static uint32_t noc_2_axi_last_write;
 union request req = {0};
 struct response rsp = {0};
 
-static const struct device *const i2c0_dev = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(i2c0));
+static const struct device *const i2c0_dev = DEVICE_DT_GET(DT_NODELABEL(i2c0));
 static const uint8_t tt_i2c_addr = 0xA;
 
 /* Build-time-resolved handle for the bh_fwtable device. */
@@ -224,7 +224,7 @@ ZTEST(msgqueue, test_msgqueue_register_handler)
 
 ZTEST(msgqueue, test_msgqueue_power_settings_cmd)
 {
-	const struct device *pll4 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll4));
+	const struct device *pll4 = DEVICE_DT_GET(DT_NODELABEL(pll4));
 
 	/* LSB to MSB:
 	 * 0x21: TT_SMC_MSG_POWER_SETTING

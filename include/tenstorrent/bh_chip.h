@@ -139,7 +139,7 @@ extern struct bh_chip BH_CHIPS[BH_CHIP_COUNT];
 			.spi_reset = GPIO_DT_SPEC_GET(                                             \
 				DT_PHANDLE_OR_CHILD(DT_PHANDLE_BY_IDX(n, prop, idx), spi_reset),   \
 				gpios),                                                            \
-			.flash = DEVICE_DT_GET_OR_NULL(                                            \
+			.flash = DEVICE_DT_GET(                                                    \
 				DT_PHANDLE_OR_CHILD(DT_PHANDLE_BY_IDX(n, prop, idx), flash)),      \
 			.jtag = DEVICE_DT_GET(                                                     \
 				DT_PHANDLE_OR_CHILD(DT_PHANDLE_BY_IDX(n, prop, idx), jtag)),       \
