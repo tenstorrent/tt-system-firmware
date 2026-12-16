@@ -23,3 +23,8 @@
 &remoteproc_m1 {
 	status = "disabled";
 };
+
+/* Only used to copy the M-SMC MIS image to Mimir */
+&dma0 {
+	status = "disabled";
+};

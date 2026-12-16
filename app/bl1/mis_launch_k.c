@@ -8,6 +8,7 @@
 #include <tenstorrent/gr_smc.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
+#include <zephyr/drivers/dma.h>
 #include <zephyr/drivers/mbox.h>
 #include <zephyr/drivers/misc/tt_bundle_loader.h>
 #include <zephyr/kernel.h>
@@ -17,8 +18,6 @@
 #include <errno.h>
 
 LOG_MODULE_REGISTER(mis_launch_k, CONFIG_LOG_DEFAULT_LEVEL);
-
-#define MIS_MBOX_CHANNEL 1
 
 #define HOST_BOOT_STATE_ADDR   ((uintptr_t)DT_REG_ADDR(DT_NODELABEL(host_boot_state)))
 #define BUNDLE_VALIDATION_ADDR ((uintptr_t)DT_REG_ADDR(DT_NODELABEL(bundle_validation)))
@@ -32,13 +31,22 @@ LOG_MODULE_REGISTER(mis_launch_k, CONFIG_LOG_DEFAULT_LEVEL);
 #define BUNDLE_READY_FOR_VALIDATION_BIT BIT(0)
 #define BUNDLE_VALIDATED_BIT            BIT(1)
 
+/* Without the Mimir boot node (no_mimir.overlay) Keraunos boots to MIS alone: every Mimir step
+ * below compiles to a no-op.
+ */
+#if DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(mimir_boot))
+
+/* Mimir signals it is ready on K's inbound mbox0 channel 1 */
+#define MIS_MBOX_CHANNEL 1
+
 /* Writing M's outbound channel 0 triggers Mimir's RX on its inbound channel 1 */
 #define M_MBOX_CHANNEL 0
 
-/* Without the Mimir boot node (no_mimir.overlay) Keraunos boots to MIS alone and skips every
- * Mimir step: the boot-complete wait, the M-SMC MIS copy and the mbox prod.
- */
-#define HAS_MIMIR DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(mimir_boot))
+/* SMC AXI DMA channel used to copy the M-SMC MIS image to Mimir */
+#define M_MIS_DMA_CHANNEL 0
+
+/* Bundles place the M-SMC MIS image at TOC index 1 */
+#define M_MIS_TOC_INDEX 1
 
 static void mis_mbox_rx_cb(const struct device *dev, mbox_channel_id_t channel_id, void *user_data,
 			   struct mbox_msg *msg)
@@ -49,7 +57,7 @@ static void mis_mbox_rx_cb(const struct device *dev, mbox_channel_id_t channel_i
 	k_sem_give((struct k_sem *)user_data);
 }
 
-static int wait_mimir_boot_complete(void)
+static int mimir_wait_ready(void)
 {
 	const struct device *mbox = DEVICE_DT_GET(DT_NODELABEL(mbox0));
 	struct k_sem ready_sem;
@@ -82,17 +90,92 @@ static int wait_mimir_boot_complete(void)
 	return 0;
 }
 
-void launch_mis(void)
+static int mimir_dma_copy(uint64_t dst, uint64_t src, uint64_t len)
+{
+	const struct device *dma = DEVICE_DT_GET(DT_NODELABEL(dma0));
+	struct dma_block_config block = {
+		.source_address = src,
+		.dest_address = dst,
+		.block_size = (uint32_t)len,
+	};
+	struct dma_config cfg = {
+		.channel_direction = MEMORY_TO_MEMORY,
+		.block_count = 1,
+		.head_block = &block,
+	};
+	int ret;
+
+	if (!device_is_ready(dma)) {
+		LOG_ERR("dma0 device is not ready");
+		return -ENODEV;
+	}
+
+	if (len > UINT32_MAX) {
+		return -E2BIG;
+	}
+
+	ret = dma_config(dma, M_MIS_DMA_CHANNEL, &cfg);
+	if (ret != 0) {
+		return ret;
+	}
+
+	return dma_start(dma, M_MIS_DMA_CHANNEL);
+}
+
+/* Copy the M-SMC MIS image to Mimir and prod Mimir's mbox so it jumps to it */
+static int mimir_start_mis(uintptr_t payload, const struct fw_bundle_toc *toc)
 {
 	const struct device *m1_mbox = DEVICE_DT_GET(DT_NODELABEL(m1_mbox));
-	uint64_t payload = 0;
+	const struct fw_bundle_toc_entry *entry = &toc->entries[M_MIS_TOC_INDEX];
+	uint64_t payload_word = 0;
 	struct mbox_msg msg = {
-		.data = &payload,
-		.size = sizeof(payload),
+		.data = &payload_word,
+		.size = sizeof(payload_word),
 	};
+	int ret;
 
-	/*First, wait for mimir boot to complete. */
-	if (HAS_MIMIR && wait_mimir_boot_complete() < 0) {
+	if (toc->image_count <= M_MIS_TOC_INDEX || entry->type != FW_BUNDLE_IMG_TYPE_SMC_MIS) {
+		LOG_ERR("No SMC MIS image found at TOC index %d", M_MIS_TOC_INDEX);
+		return -ENOENT;
+	}
+
+	ret = mimir_dma_copy(entry->load_addr, payload + entry->offset, entry->length);
+	if (ret != 0) {
+		LOG_WRN("DMA of M-SMC MIS to 0x%llx failed (%d), falling back to memcpy",
+			(unsigned long long)entry->load_addr, ret);
+		memcpy((void *)(uintptr_t)entry->load_addr, (const void *)(payload + entry->offset),
+		       entry->length);
+	}
+
+	/* A failed prod leaves Mimir waiting but does not stop Keraunos from booting */
+	ret = mbox_send(m1_mbox, M_MBOX_CHANNEL, &msg);
+	if (ret != 0) {
+		LOG_ERR("Failed to signal Mimir over m_mbox: %d", ret);
+	}
+
+	return 0;
+}
+
+#else /* no Mimir */
+
+static int mimir_wait_ready(void)
+{
+	return 0;
+}
+
+static int mimir_start_mis(uintptr_t payload, const struct fw_bundle_toc *toc)
+{
+	ARG_UNUSED(payload);
+	ARG_UNUSED(toc);
+	return 0;
+}
+
+#endif /* mimir_boot */
+
+void launch_mis(void)
+{
+	/* First, wait for Mimir boot to complete */
+	if (mimir_wait_ready() < 0) {
 		return;
 	}
 
@@ -121,42 +204,20 @@ void launch_mis(void)
 
 	const struct fw_bundle_manifest *manifest =
 		(const struct fw_bundle_manifest *)TT_BUN3_STAGING_AREA_ADDR;
-	const struct fw_bundle_toc *toc = (const struct fw_bundle_toc *)(TT_BUN3_STAGING_AREA_ADDR +
-									 manifest->payload_offset);
-
-	/* Bundles place the M-SMC MIS image at TOC index 1 */
-	const struct fw_bundle_toc_entry *m_mis_entry =
-		(toc->image_count > 1) ? &toc->entries[1] : NULL;
+	const uintptr_t payload = TT_BUN3_STAGING_AREA_ADDR + manifest->payload_offset;
+	const struct fw_bundle_toc *toc = (const struct fw_bundle_toc *)payload;
 
 	/* Bundles place the K-SMC MIS image at TOC index 0 */
-	const struct fw_bundle_toc_entry *k_mis_entry =
-		(toc->image_count > 0) ? &toc->entries[0] : NULL;
+	const struct fw_bundle_toc_entry *k_mis_entry = &toc->entries[0];
 
-	if (HAS_MIMIR && (m_mis_entry == NULL || m_mis_entry->type != FW_BUNDLE_IMG_TYPE_SMC_MIS)) {
-		LOG_ERR("No SMC MIS image found at TOC index 1");
-		return;
-	}
-
-	if (k_mis_entry == NULL || k_mis_entry->type != FW_BUNDLE_IMG_TYPE_SMC_MIS) {
+	if (toc->image_count == 0 || k_mis_entry->type != FW_BUNDLE_IMG_TYPE_SMC_MIS) {
 		LOG_ERR("No SMC MIS image found at TOC index 0");
 		return;
 	}
 
-	if (HAS_MIMIR) {
-		/*memcpy to Mimir
-		 * TODO - Use DM
-		 */
-		memcpy((void *)m_mis_entry->load_addr,
-		       (const void *)(TT_BUN3_STAGING_AREA_ADDR + manifest->payload_offset +
-				      m_mis_entry->offset),
-		       m_mis_entry->length);
-
-		/* Prod Mimir mbox to prompt it to jump to its MIS image */
-		int ret = mbox_send(m1_mbox, M_MBOX_CHANNEL, &msg);
-
-		if (ret != 0) {
-			LOG_ERR("Failed to signal Mimir over m_mbox: %d", ret);
-		}
+	/* F) Hand Mimir its MIS image */
+	if (mimir_start_mis(payload, toc) < 0) {
+		return;
 	}
 
 	LOG_INF("Jumping to SMC MIS at 0x%llx", (unsigned long long)k_mis_entry->entry_point);
