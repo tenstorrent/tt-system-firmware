@@ -299,7 +299,10 @@ def check_link(
 
 
 def check_all_pcie(
-    expect: dict, bdf: Optional[str] = None, log_dir: str = "logs"
+    expect: dict,
+    bdf: Optional[str] = None,
+    log_dir: str = "logs",
+    log_groups: bool = True,
 ) -> bool:
     """
     Check the PCIe link of every Tenstorrent device, or only of bdf.
@@ -310,6 +313,8 @@ def check_all_pcie(
     @param expect: expected link, in the format of BOARD_PCIE_EXPECTATIONS
     @param bdf: PCI address of one device. If None, check all devices.
     @param log_dir: directory for the report files
+    @param log_groups: if True, print each report in a GitHub Actions group.
+        If False, print a header line before each report.
     @raises ValueError: if a device address is not a PCI address
     Returns True only if every device passed.
     """
@@ -343,7 +348,10 @@ def check_all_pcie(
             all_ok = False
 
         report = "\n".join(lines)
-        print(f"::group::{dev}\n{report}\n::endgroup::")
+        if log_groups:
+            print(f"::group::{dev}\n{report}\n::endgroup::")
+        else:
+            print(f"===== {dev} =====\n{report}")
         log = Path(log_dir) / f"pci-width-{dev.replace(':', '_')}.log"
         log.write_text(report + "\n")
     return all_ok
