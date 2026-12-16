@@ -35,6 +35,11 @@ LOG_MODULE_REGISTER(mis_launch_k, CONFIG_LOG_DEFAULT_LEVEL);
 /* Writing M's outbound channel 0 triggers Mimir's RX on its inbound channel 1 */
 #define M_MBOX_CHANNEL 0
 
+/* Without the Mimir boot node (no_mimir.overlay) Keraunos boots to MIS alone and skips every
+ * Mimir step: the boot-complete wait, the M-SMC MIS copy and the mbox prod.
+ */
+#define HAS_MIMIR DT_NODE_HAS_STATUS_OKAY(DT_NODELABEL(mimir_boot))
+
 static void mis_mbox_rx_cb(const struct device *dev, mbox_channel_id_t channel_id, void *user_data,
 			   struct mbox_msg *msg)
 {
@@ -87,7 +92,7 @@ void launch_mis(void)
 	};
 
 	/*First, wait for mimir boot to complete. */
-	if (wait_mimir_boot_complete() < 0) {
+	if (HAS_MIMIR && wait_mimir_boot_complete() < 0) {
 		return;
 	}
 
@@ -127,7 +132,7 @@ void launch_mis(void)
 	const struct fw_bundle_toc_entry *k_mis_entry =
 		(toc->image_count > 0) ? &toc->entries[0] : NULL;
 
-	if (m_mis_entry == NULL || m_mis_entry->type != FW_BUNDLE_IMG_TYPE_SMC_MIS) {
+	if (HAS_MIMIR && (m_mis_entry == NULL || m_mis_entry->type != FW_BUNDLE_IMG_TYPE_SMC_MIS)) {
 		LOG_ERR("No SMC MIS image found at TOC index 1");
 		return;
 	}
@@ -137,20 +142,24 @@ void launch_mis(void)
 		return;
 	}
 
-	/*memcpy to Mimir
-	 * TODO - Use DM
-	 */
-	memcpy((void *)m_mis_entry->load_addr,
-	       (const void *)(TT_BUN3_STAGING_AREA_ADDR + manifest->payload_offset +
-			      m_mis_entry->offset),
-	       m_mis_entry->length);
+	if (HAS_MIMIR) {
+		/*memcpy to Mimir
+		 * TODO - Use DM
+		 */
+		memcpy((void *)m_mis_entry->load_addr,
+		       (const void *)(TT_BUN3_STAGING_AREA_ADDR + manifest->payload_offset +
+				      m_mis_entry->offset),
+		       m_mis_entry->length);
 
-	/* Prod Mimir mbox to prompt it to jump to its MIS image */
-	int ret = mbox_send(m1_mbox, M_MBOX_CHANNEL, &msg);
+		/* Prod Mimir mbox to prompt it to jump to its MIS image */
+		int ret = mbox_send(m1_mbox, M_MBOX_CHANNEL, &msg);
 
-	if (ret != 0) {
-		LOG_ERR("Failed to signal Mimir over m_mbox: %d", ret);
+		if (ret != 0) {
+			LOG_ERR("Failed to signal Mimir over m_mbox: %d", ret);
+		}
 	}
+
+	LOG_INF("Jumping to SMC MIS at 0x%llx", (unsigned long long)k_mis_entry->entry_point);
 	/* We don't have to copy the image. BUN3 is placed so that we can immediately jump to the
 	 * right location
 	 */

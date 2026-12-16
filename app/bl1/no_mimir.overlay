@@ -1,0 +1,25 @@
+/*
+ * Copyright (c) 2026 Tenstorrent AI ULC
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Keraunos-only boot to MIS, for models and bring-up without a Mimir chiplet:
+ *
+ *   west build -b tt_mmk/tt_keraunos/smc app/bl1 -- -DEXTRA_DTC_OVERLAY_FILE=no_mimir.overlay
+ *
+ * BL1 then neither OCCP-boots Mimir nor waits for it, and BUN3 needs only the K-SMC MIS
+ * image at TOC index 0.
+ */
+
+&mimir_boot {
+	status = "disabled";
+};
+
+&grendel_i3c_controller_m1 {
+	status = "disabled";
+};
+
+&remoteproc_m1 {
+	status = "disabled";
+};
