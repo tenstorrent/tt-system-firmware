@@ -1,0 +1,19 @@
+sample:
+  name: SEP BL1
+tests:
+  app.sep_bl1.keraunos:
+    platform_allow: tt_mmk/tt_keraunos/sep
+    tags:
+      - sep
+      - boot
+    harness: console
+    harness_config:
+      # Every failure path prints "SEP BL1 FAIL" and never the final PASS line,
+      # so a run that stops early or fails at any step does not match.
+      type: multi_line
+      ordered: true
+      regex:
+        - "SMC BL0P5 running rc=0"
+        - "BUN2 ACK rc=0"
+        - "BUN3 ACK rc=0"
+        - "SEP BL1 PASS: SMC bundles validated"

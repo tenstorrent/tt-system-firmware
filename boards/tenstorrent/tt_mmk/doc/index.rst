@@ -47,6 +47,17 @@ Hello World::
 
    west build -b tt_mmk/tt_keraunos/sep samples/hello_world
 
+SEP BL1 (unsecured bring-up; boots from SEP BL0, stages BUN1 for SMC BL0P5, then validates
+BUN2 for SMC BL0P5 and BUN3 for SMC BL1)::
+
+   west build -b tt_mmk/tt_keraunos/sep app/sep_bl1
+
+The SMC images in that chain, for a Keraunos-only boot to MIS (no Mimir chiplet)::
+
+   west build -b tt_mmk/tt_keraunos/smc app/bl0p5
+   west build -b tt_mmk/tt_keraunos/smc app/bl1 -- -DEXTRA_DTC_OVERLAY_FILE=no_mimir.overlay
+   west build -b tt_mmk/tt_keraunos/smc app/mis --no-sysbuild
+
 Interconnects
 *************
 
