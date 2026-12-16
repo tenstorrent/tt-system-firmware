@@ -82,14 +82,14 @@ runs:
           echo "::group::PCIe test loop $i: link width and gen"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pci-width \
             python3 "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/check_lspci.py" \
-            --board "${{ inputs.board }}" \
+            --board "${{ inputs.board }}" --no-log-groups \
             || { echo "::error::check_lspci failed in loop $i"; rc=1; }
           echo "::endgroup::"
 
           echo "::group::PCIe test loop $i: read test"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-read \
             bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
-            "${isolation_flags[@]}" \
+            "${isolation_flags[@]}" --no-log-groups \
             ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
             --benchmark_repetitions=20 \
             --benchmark_filter='Device Reading Host/size:1073741824/page_size:32768/readers:1/writers:0/host_copy:0/iterations:5/manual_time' \
@@ -99,7 +99,7 @@ runs:
           echo "::group::PCIe test loop $i: write test"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-write \
             bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
-            "${isolation_flags[@]}" \
+            "${isolation_flags[@]}" --no-log-groups \
             ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
             --benchmark_repetitions=20 \
             --benchmark_filter='Device Writing Host/size:1073741824/page_size:32768/readers:0/writers:1/host_copy:0/iterations:5/manual_time' \
@@ -130,14 +130,14 @@ runs:
           echo "::group::PCIe test loop $i: link width and gen"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pci-width \
             python3 "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/check_lspci.py" \
-            --board "${{ inputs.board }}" \
+            --board "${{ inputs.board }}" --no-log-groups \
             || { echo "::error::check_lspci failed in loop $i"; rc=1; }
           echo "::endgroup::"
 
           echo "::group::PCIe test loop $i: read test"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-read \
             bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
-            "${isolation_flags[@]}" \
+            "${isolation_flags[@]}" --no-log-groups \
             ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
             --benchmark_repetitions=20 \
             --benchmark_filter='Device Reading Host/size:1073741824/page_size:32768/readers:1/writers:0/host_copy:0/iterations:5/manual_time' \
@@ -147,7 +147,7 @@ runs:
           echo "::group::PCIe test loop $i: write test"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-write \
             bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
-            "${isolation_flags[@]}" \
+            "${isolation_flags[@]}" --no-log-groups \
             ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
             --benchmark_repetitions=20 \
             --benchmark_filter='Device Writing Host/size:1073741824/page_size:32768/readers:0/writers:1/host_copy:0/iterations:5/manual_time' \
@@ -170,7 +170,8 @@ runs:
         DRAM_TEST_ACCESS_MODE: 0
       run: |
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
-          -l $ITER_DIR/dram_random_sizes_gtest.log -o $ITER_DIR/dram_random_sizes.json
+          -l $ITER_DIR/dram_random_sizes_gtest.log -o $ITER_DIR/dram_random_sizes.json \
+          |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh"
 
     - name: DRAM address hopping
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
@@ -187,7 +188,8 @@ runs:
         DRAM_TEST_ACCESS_MODE: 1
       run: |
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
-          -l $ITER_DIR/dram_random_access_gtest.log -o $ITER_DIR/dram_random_access.json
+          -l $ITER_DIR/dram_random_access_gtest.log -o $ITER_DIR/dram_random_access.json \
+          |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh"
 
     - name: DRAM fixed BW test
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
@@ -203,7 +205,8 @@ runs:
         DRAM_TEST_ACCESS_MODE: 0
       run: |
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
-          -l $ITER_DIR/dram_fixed_bw_gtest.log -o $ITER_DIR/dram_fixed_bw.json
+          -l $ITER_DIR/dram_fixed_bw_gtest.log -o $ITER_DIR/dram_fixed_bw.json \
+          |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh"
 
     - name: DRAM retention test
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
@@ -295,6 +298,7 @@ runs:
       working-directory: ${{ env.HOME }}
       env:
         TT_LOGGER_LEVEL: error
+        LOGURU_LEVEL: ERROR
       run: |
         export LOG_DIR="$ITER_DIR/dram_unary_devices"
         # --count is provided by pytest-repeat
@@ -336,7 +340,9 @@ runs:
         for run in $(seq 1 "$ETH_TEST_RUNS"); do
           python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
             -t DataIntegrityDram -q \
-            -f $ITER_DIR/eth_dram_gtest-$run.log -o $ITER_DIR/eth_dram-$run.json || rc=1
+            -f $ITER_DIR/eth_dram_gtest-$run.log -o $ITER_DIR/eth_dram-$run.json \
+            |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh" \
+            || rc=1
         done
         exit $rc
 
@@ -354,7 +360,9 @@ runs:
           python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
             -t BandwidthBidir \
             -f $ITER_DIR/eth-bw-$run.log \
-            -o $ITER_DIR/eth-bw-$run.json || rc=1
+            -o $ITER_DIR/eth-bw-$run.json \
+            |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh" \
+            || rc=1
         done
         exit $rc
 

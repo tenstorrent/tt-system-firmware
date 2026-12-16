@@ -10,7 +10,7 @@
 #   run-metal-test-multi-device.sh <test_binary> [--separate-cache]
 #       [--single-visible-device] [--separate-profiler-logs]
 #       [--mesh-graph-desc <path>] [--sequential] [--fast-dispatch]
-#       [--hide-build-logs]
+#       [--hide-build-logs] [--no-log-groups]
 #       [--test-filter <gtest_filter>] [--num-devices <n>] [-- <binary args>...]
 #
 # - With --single-visible-device, each process sees only its own device
@@ -33,6 +33,10 @@
 # - With --hide-build-logs, the JIT build output (compiler commands and
 #   diagnostics, e.g. profiler zone "#pragma message" notes) is removed from
 #   the printed logs. The log files keep the full output.
+# - The log of each process is printed in a collapsible GitHub Actions group.
+#   With --no-log-groups, a header line precedes each log instead. Use it when
+#   the caller already opened a group, because GitHub Actions cannot nest
+#   groups.
 # - Without these flags, the processes are launched without TT_VISIBLE_DEVICES
 #   and TT_METAL_CACHE.
 # - The output of each process goes to $LOG_DIR/dev<n>.log (default: logs).
@@ -43,7 +47,7 @@
 usage() {
 	echo "usage: $0 <test_binary> [--separate-cache] [--single-visible-device]" >&2
 	echo "       [--separate-profiler-logs] [--mesh-graph-desc <path>]" >&2
-	echo "       [--sequential] [--fast-dispatch] [--hide-build-logs]" >&2
+	echo "       [--sequential] [--fast-dispatch] [--hide-build-logs] [--no-log-groups]" >&2
 	echo "       [--test-filter <gtest_filter>] [--num-devices <n>] [-- <binary args>...]" >&2
 	exit 2
 }
@@ -56,6 +60,7 @@ MESH_GRAPH_DESC=""
 SEQUENTIAL=0
 SLOW_DISPATCH=1
 HIDE_BUILD_LOGS=0
+LOG_GROUPS=1
 FILTER="DramKernel*"
 NUM_DEVICES=8
 LOG_DIR=${LOG_DIR:-logs}
@@ -70,6 +75,7 @@ while [ $# -gt 0 ]; do
 		--sequential) SEQUENTIAL=1; shift ;;
 		--fast-dispatch) SLOW_DISPATCH=0; shift ;;
 		--hide-build-logs) HIDE_BUILD_LOGS=1; shift ;;
+		--no-log-groups) LOG_GROUPS=0; shift ;;
 		--test-filter) FILTER=${2:?--test-filter needs a value}; shift 2 ;;
 		--num-devices) NUM_DEVICES=${2:?--num-devices needs a value}; shift 2 ;;
 		--) shift; BIN_ARGS=("$@"); break ;;
@@ -129,33 +135,31 @@ trap kill_children EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-# Print a log file. With --hide-build-logs, drop each tt-metal JIT build block:
-# the "Building <target>, <op> step:" header, the command line after it, and
-# the compiler diagnostics that follow.
+# Print a log file. With --hide-build-logs, drop the tt-metal JIT build output.
+SCRIPT_DIR=$(dirname "${BASH_SOURCE[0]}")
 print_log() {
 	if [ "$HIDE_BUILD_LOGS" != 1 ]; then
 		cat "$1"
 		return
 	fi
-	awk '
-		/^Building [^ ]+, (compile|link) step:$/ { skip = 2; next }
-		skip == 2 { skip = 1; next }
-		skip && /^(In file included from |[[:space:]]+from )/ { next }
-		skip && /^\/[^ ]+:[0-9]+(:[0-9]+)?: / { next }
-		skip && /^\/[^ ]+: In/ { next }
-		skip && /^[[:space:]]*[0-9]* \|/ { next }
-		{ skip = 0; print }
-	' "$1"
+	bash "$SCRIPT_DIR/hide-build-logs.sh" "$1"
 }
 
-# Collect the exit code of a child, and print its log in a collapsible group.
+# Collect the exit code of a child, and print its log in a collapsible group
+# or after a header line.
 rc=0
 finish_child() {
 	local d=$1
+	local title="Device $d (${BDFS[$d]}) log"
 	wait "${pids[$d]}" || { echo "device index $d (${BDFS[$d]}) FAILED (see logs)"; rc=1; }
-	echo "::group::Device $d (${BDFS[$d]}) log"
-	print_log "$LOG_DIR/dev${d}.log"
-	echo "::endgroup::"
+	if [ "$LOG_GROUPS" = 1 ]; then
+		echo "::group::$title"
+		print_log "$LOG_DIR/dev${d}.log"
+		echo "::endgroup::"
+	else
+		echo "===== $title ====="
+		print_log "$LOG_DIR/dev${d}.log"
+	fi
 }
 
 # Start one child process per device, each with its own log. If requested,
