@@ -8,7 +8,11 @@ description: >
   that need it, SINGLE_CHIP_MESH_GRAPH_DESC.
 
   Files: "tt-system-firmware" checked out in the workspace, and a venv with
-  tt-smi at $HOME/.env.
+  tt-smi at $HOME/.env. If a venv with pyluwen exists at $HOME/.env-telemetry,
+  the iteration records chip telemetry into the telemetry directory of its
+  output: telemetry_<board id>.csv.gz (one row per chip per second),
+  ipmi_power.csv.gz on a galaxy, steps.jsonl (when each test step started),
+  tt-smi.json, capture.json and telemetry_report.json.
 
   The calling step sets "timeout-minutes" for the whole iteration. A
   composite step has no "timeout-minutes" of its own, so each long step here
@@ -56,12 +60,57 @@ runs:
         echo "Network keepalive started."
         mkdir -p "$ITER_DIR"
 
+    - id: telemetry
+      name: Start telemetry
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      shell: bash
+      working-directory: ${{ env.HOME }}
+      run: |
+        # One capture for the whole iteration: scripts/read_telemetry.py reads
+        # the chip telemetry over PCIe once a second, and restarts its sampler
+        # after every tt-smi reset. Each test step appends a line to
+        # steps.jsonl, so the Power CI Dashboard can cut the capture into one
+        # window per test. On a galaxy, scripts/poll_ipmi_power.py also logs
+        # the BMC power sensors. A reader that fails never fails the
+        # iteration: the step only warns.
+        TELEMETRY_DIR="$ITER_DIR/telemetry"
+        mkdir -p "$TELEMETRY_DIR"
+        echo "TELEMETRY_DIR=$TELEMETRY_DIR" >> "$GITHUB_ENV"
+        SCRIPTS="$GITHUB_WORKSPACE/tt-system-firmware/scripts"
+        ( source .env/bin/activate && tt-smi -f "$TELEMETRY_DIR/tt-smi.json" ) > /dev/null 2>&1 \
+          || echo "::warning::tt-smi snapshot failed."
+        python3 -c 'import json, sys; a = sys.argv; print(json.dumps({"board": a[1], "iteration": int(a[2]), "release_tag": a[3], "bundle_run_id": a[4], "run_id": a[5], "started_at": a[6], "sample_s": 1}))' \
+          "${{ inputs.board }}" "${{ inputs.iteration }}" "${RELEASE_TAG:-}" "${BUNDLE_RUN_ID:-}" \
+          "$GITHUB_RUN_ID" "$(date -u +%FT%TZ)" > "$TELEMETRY_DIR/capture.json"
+        if [ -c /dev/ipmi0 ] && command -v ipmitool > /dev/null; then
+          nohup python3 "$SCRIPTS/poll_ipmi_power.py" --out "$TELEMETRY_DIR/ipmi_power.csv" --interval 2 \
+            > "$TELEMETRY_DIR/ipmi.log" 2>&1 < /dev/null &
+          echo $! > "$TELEMETRY_DIR/ipmi.pid"
+        fi
+        if [ ! -x .env-telemetry/bin/python3 ]; then
+          echo "::warning::No telemetry venv: the iteration runs without chip telemetry."
+          exit 0
+        fi
+        nohup .env-telemetry/bin/python3 "$SCRIPTS/read_telemetry.py" \
+          --csv "$TELEMETRY_DIR/telemetry" --workload "iter-${{ inputs.iteration }}" --delay 1 \
+          --report "$TELEMETRY_DIR/telemetry_report.json" \
+          > "$TELEMETRY_DIR/telemetry.log" 2>&1 < /dev/null &
+        echo $! > "$TELEMETRY_DIR/telemetry.pid"
+        sleep 5
+        if kill -0 "$(cat "$TELEMETRY_DIR/telemetry.pid")" 2> /dev/null; then
+          echo "Telemetry reader started."
+        else
+          echo "::warning::The telemetry reader did not start: the iteration runs without chip telemetry."
+          cat "$TELEMETRY_DIR/telemetry.log"
+        fi
+
     - name: PCIe test (tt-smi -r)
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
       # 180 minutes.
       shell: timeout --kill-after=2m 180m bash --noprofile --norc -eo pipefail {0}
       working-directory: ${{ env.HOME }}
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' pcie "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         # GitHub Actions cannot nest steps, so every loop is a set of log
         # groups. Run all loops even after a failure so every bad reset or
         # link is logged, then fail the step if anything failed.
@@ -114,6 +163,7 @@ runs:
       shell: timeout --kill-after=2m 180m bash --noprofile --norc -eo pipefail {0}
       working-directory: ${{ env.HOME }}
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' pcie_glx_reset "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         # A galaxy runs this step after the "PCIe test (tt-smi -r)" step.
         # The loop is the same, but the reset is -glx_reset.
         source .env/bin/activate
@@ -169,6 +219,7 @@ runs:
         DRAM_TEST_TRANSFER_LEN_MODE: 2
         DRAM_TEST_ACCESS_MODE: 0
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' dram_random_sizes "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
           -l $ITER_DIR/dram_random_sizes_gtest.log -o $ITER_DIR/dram_random_sizes.json
 
@@ -186,6 +237,7 @@ runs:
         DRAM_TEST_TRANSFER_LEN_MODE: 0
         DRAM_TEST_ACCESS_MODE: 1
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' dram_random_access "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
           -l $ITER_DIR/dram_random_access_gtest.log -o $ITER_DIR/dram_random_access.json
 
@@ -202,6 +254,7 @@ runs:
         DRAM_TEST_TRANSFER_LEN_MODE: 0 # fixed chunk size
         DRAM_TEST_ACCESS_MODE: 0
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' dram_fixed_bw "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
           -l $ITER_DIR/dram_fixed_bw_gtest.log -o $ITER_DIR/dram_fixed_bw.json
 
@@ -215,6 +268,7 @@ runs:
         RETENTION_PATTERNS: 2
         PYTHONUNBUFFERED: 1
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' dram_retention "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         # Run all loops even after a failure, then fail the step if
         # anything failed. Every loop writes to its own output directory.
         rc=0
@@ -253,6 +307,7 @@ runs:
       env:
         PYTHONUNBUFFERED: 1
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' dram_act "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         # The screens ignore the other ACT_* and STRESS_* settings and test
         # all chips. A screen fails with the miscompares listed, or if the
         # self-test cannot find its planted bit 26 alias (a setup fault).
@@ -296,6 +351,7 @@ runs:
       env:
         TT_LOGGER_LEVEL: error
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' dram_unary_bw "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         export LOG_DIR="$ITER_DIR/dram_unary_devices"
         # --count is provided by pytest-repeat
         # The unary test does not support slow dispatch mode
@@ -332,6 +388,7 @@ runs:
         # The test reads decimal values only. 4278026240 is 0xFEFD8000.
         ETH_TEST_END_ADDR: 4278026240
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' eth_dram "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         rc=0
         for run in $(seq 1 "$ETH_TEST_RUNS"); do
           python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
@@ -349,6 +406,7 @@ runs:
       env:
         TT_METAL_SLOW_DISPATCH_MODE: 1
       run: |
+        [ -n "${TELEMETRY_DIR:-}" ] && printf '{"step":"%s","at":"%s"}\n' eth_bw "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl" || true
         rc=0
         for run in $(seq 1 "$ETH_TEST_RUNS"); do
           python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
@@ -357,6 +415,30 @@ runs:
             -o $ITER_DIR/eth-bw-$run.json || rc=1
         done
         exit $rc
+
+    - name: Stop telemetry
+      if: ${{ always() }}
+      shell: bash
+      run: |
+        [ -n "${TELEMETRY_DIR:-}" ] || exit 0
+        printf '{"step":"end","at":"%s"}\n' "$(date -u +%FT%TZ)" >> "$TELEMETRY_DIR/steps.jsonl"
+        stop() {  # <pid file> <signal>: wait up to 30 s for the process to exit, then KILL
+          local pid
+          pid="$(cat "$1" 2> /dev/null || true)"
+          rm -f "$1"
+          [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null || return 0
+          kill "-$2" "$pid" 2> /dev/null || true
+          for _ in $(seq 1 30); do
+            kill -0 "$pid" 2> /dev/null || return 0
+            sleep 1
+          done
+          kill -KILL "$pid" 2> /dev/null || true
+        }
+        # INT makes the reader write its report.
+        stop "$TELEMETRY_DIR/telemetry.pid" INT
+        stop "$TELEMETRY_DIR/ipmi.pid" TERM
+        cat "$TELEMETRY_DIR/telemetry.log" 2> /dev/null || true
+        gzip -f "$TELEMETRY_DIR"/*.csv 2> /dev/null || true
 
     - name: Upload test output
       if: ${{ always() }}
@@ -389,8 +471,8 @@ runs:
         # iteration in that state.
         # Kill anything still holding /dev/tenstorrent, then reset. If the
         # reset fails the step fails, so a sick board is noticed here.
-        pkill -TERM -f 'mem_bench|test_runner.py|pytest' || true
+        pkill -TERM -f 'mem_bench|test_runner.py|pytest|read_telemetry.py|poll_ipmi_power.py' || true
         sleep 5
-        pkill -KILL -f 'mem_bench|test_runner.py|pytest' || true
+        pkill -KILL -f 'mem_bench|test_runner.py|pytest|read_telemetry.py|poll_ipmi_power.py' || true
         source .env/bin/activate || true
         tt-smi -r
