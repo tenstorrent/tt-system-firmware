@@ -240,7 +240,7 @@ runs:
         exit $rc
 
     - name: DRAM ACT pattern test
-      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && contains(inputs.board, 'galaxy') }}
       # The alias error depends on the boot, so one clean run clears one
       # boot only. Run the c3 screen and the all-controllers screen, reset,
       # then run the all-controllers screen again on the new boot.
