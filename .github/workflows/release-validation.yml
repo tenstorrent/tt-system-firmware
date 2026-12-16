@@ -247,6 +247,7 @@ jobs:
             .github/actions/validation-iteration
             scripts/ci/build-and-load-kmd.sh
             scripts/ci/run-metal-test-multi-device.sh
+            scripts/ci/hide-build-logs.sh
             scripts/ci/check_lspci.py
             scripts/pcie_utils.py
           sparse-checkout-cone-mode: false
