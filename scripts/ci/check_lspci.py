@@ -40,6 +40,12 @@ def main() -> int:
         default=pcie_utils.PCIE_DEFAULT_WIDTH,
         help="expected link width (default: %(default)s)",
     )
+    parser.add_argument(
+        "--no-log-groups",
+        action="store_true",
+        help="print a header line before each device report instead of a "
+        "GitHub Actions group (groups cannot nest)",
+    )
     args = parser.parse_args()
 
     log_dir = os.environ.get("LOG_DIR", "logs")
@@ -52,7 +58,9 @@ def main() -> int:
         expect = {"gen": args.gen, "widths": (args.width,)}
     else:
         parser.error("either --board or a PCIe generation is required")
-    ok = pcie_utils.check_all_pcie(expect, args.bdf, log_dir)
+    ok = pcie_utils.check_all_pcie(
+        expect, args.bdf, log_dir, log_groups=not args.no_log_groups
+    )
     return 0 if ok else 1
 
 
