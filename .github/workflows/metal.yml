@@ -145,7 +145,7 @@ jobs:
           fi
           if [ "${{ matrix.config.board }}" == "bh-galaxy-revc" ]; then
             # The galaxy has Z port cables, which the deploy ethernet tests require.
-            sed -i 's/bh_galaxy_xy_torus\.textproto/bh_galaxy_xy_torus_z_ports.textproto/g' \
+            sed -i 's/bh_galaxy_cabling_descriptor_ xy_torus)/bh_galaxy_cabling_descriptor_ xy_torus_z_ports)/g' \
               dockerfile/upstream_test_images/run_upstream_tests_vanilla.sh
           fi
 
