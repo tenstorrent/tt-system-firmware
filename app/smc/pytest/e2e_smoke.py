@@ -1188,16 +1188,15 @@ def test_gddr_mrisc_telemetry(arc_chip_dut, asic_id, board_name):
     )
 
 
-def smi_reset_test(asic_id):
+def smi_reset_test(asic_id, smi_reset_cmd="tt-smi -r --eth_train_skip"):
     """
     Helper to run tt-smi reset test. Returns True if test passed, False otherwise
     """
-    smi_reset_cmd = "tt-smi -r --eth_train_skip"
     smi_reset_result = subprocess.run(
         smi_reset_cmd.split(), capture_output=True, check=False
     )
     if smi_reset_result.returncode != 0:
-        logger.warning(f"'tt-smi -r' failed: {smi_reset_result.stdout.decode()}")
+        logger.warning(f"'{smi_reset_cmd}' failed: {smi_reset_result.stdout.decode()}")
         smc_test_recovery.recover_smc(asic_id)
 
     return smi_reset_result.returncode == 0
