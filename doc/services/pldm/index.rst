@@ -540,6 +540,56 @@ enabled Kconfig options of the DMC build.
      - ``request_id``
      - Cancel a queued or running shell request when possible.
 
+Firmware Update
+^^^^^^^^^^^^^^^
+
+With ``CONFIG_TT_PMCI_PLDM_FW_UPDATE``, the responder also answers PLDM for
+Firmware Update (DSP0267, type ``0x05``) as a firmware device, built on
+libpldm's responder. It is enabled by a ``tenstorrent,pldm-fw-update``
+devicetree node, which gives the board's UUID descriptor (and, optionally, the
+component identifier). It also needs ``CONFIG_MCUBOOT_IMG_MANAGER`` and a
+``slot1_partition``; without either it stays off, node or not:
+
+.. code-block:: devicetree
+
+   pldm_fw_update: pldm-fw-update {
+           compatible = "tenstorrent,pldm-fw-update";
+           uuid = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx";
+   };
+
+- Commands: ``QueryDeviceIdentifiers``, ``GetFirmwareParameters``,
+  ``RequestUpdate``, ``PassComponentTable``, ``UpdateComponent``,
+  ``ActivateFirmware``, ``GetStatus``, ``CancelUpdateComponent``,
+  ``CancelUpdate``; the device requests the image with
+  ``RequestFirmwareData`` and reports ``TransferComplete``,
+  ``VerifyComplete`` and ``ApplyComplete``.
+- One component, the application image, is written to the MCUboot secondary
+  slot. ``ActivateFirmware`` requests a test swap: the new image runs after the
+  next reset and MCUboot reverts it unless it confirms itself.
+- No update is accepted while the running image is unconfirmed, since the
+  secondary slot then holds the image MCUboot would revert to.
+- The image must fit both slots: the secondary slot from where the image
+  starts (its second sector with swap using offset) and the primary slot.
+  Each ends before the flash page that holds MCUboot's trailer, and before the
+  footer sysbuild reserves for MCUboot in that slot
+  (``CONFIG_MCUBOOT_UPDATE_FOOTER_SIZE``, ``CONFIG_ROM_END_OFFSET``).
+- The device does not check that an image is meant for this board. The UUID
+  lets the update agent pick the right package; MCUboot checks the image's
+  signature before it swaps, with the key the bootloader was built with. The
+  in-tree DMC boards use MCUboot's development keys, so a product needs its
+  own.
+- The last chunk of an image must be 0 or at least 32 bytes: the device asks
+  for exactly the bytes left, and update agents built on libpldm reject
+  requests under 32 bytes. The chunk size is the smaller of the update agent's
+  maximum transfer size and ``CONFIG_TT_PMCI_PLDM_FW_UPDATE_TRANSFER_SIZE``
+  (32 by default).
+- If a transfer or verify fails and the update agent does not cancel the
+  update within FD_T1 (120 s), the device cancels it, so a new update can
+  start. GetStatus then gives CancelUpdate as the reason it left update mode.
+- If the firmware device fails to start (for example a malformed UUID), type
+  ``0x05`` is not advertised and its requests are answered as an unsupported
+  type.
+
 Examples
 ~~~~~~~~
 
