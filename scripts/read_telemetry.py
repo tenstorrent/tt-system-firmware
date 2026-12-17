@@ -4,7 +4,15 @@
 """Chip telemetry reader for Power CI (Blackhole, pyluwen).
 
 Writes one CSV per board id (telemetry_<BOARD_ID>.csv, one row per chip per sample) until SIGINT/SIGTERM, then
-writes a JSON report (rows per chip, read failures, firmware telemetry interval, DVFS counters).
+writes a JSON report (rows per chip, read failures, firmware telemetry interval, DVFS counters, tags found).
+
+Besides the pyluwen telemetry struct, the reader takes a few values straight from the firmware telemetry table
+by tag number: the AICLK arbiter and kernel throttler tags, and the per-rail power tags (GDDR IO west/east, and
+the reserved tags 88-94 for VCOREM, SERDES VDDL/VDD/VDDH, GDDR VDDR and GDDR VDDA east/west), written as watts
+in the *_POWER columns (-1 when the firmware has no such tag, 0 when the rail is not monitored on the board).
+Tags 88-94 were added by PR 1640 and reverted before 19.18 shipped (commit a92a6d38: the PMBus reads upset a
+regulator on galaxy resets), so today every firmware reports -1 for them; the reader records them again as
+soon as a firmware lists them in its tag table.
 
     read_telemetry.py --csv telemetry --workload idle [--delay 0.05] [--interval-ms 10] [--report telemetry_report.json]
     read_telemetry.py --restore-interval          # put the firmware telemetry interval back to its default and exit
@@ -44,7 +52,7 @@ INVALID_FLOAT_TELEMETRY = (
     0x80000000  # firmware ConvertFloatToTelemetry(): not a valid float
 )
 
-# Telemetry tag ids (include/tenstorrent/telemetry_tags.h). AICLK_ARB_MAX = arb_max_freq | (arbiter << 16).
+# Telemetry tag ids (lib/tenstorrent/fw_common/telemetry.h). AICLK_ARB_MAX = arb_max_freq | (arbiter << 16).
 ARB_TAGS = {
     "AICLK_ARB_MIN": 65,
     "AICLK_ARB_MAX": 66,
@@ -53,6 +61,29 @@ ARB_TAGS = {
 }
 TAG_UPDATE_TELEM_SPEED = 5
 TAG_FW_BUNDLE_VERSION = 28
+TAG_TELEM_ENUM_COUNT = 33
+
+# Per-rail power tags, not in the pyluwen struct. GDDR IO (73/74) is integer watts; the reserved rail tags
+# 88-94 (PR 1640, reverted in a92a6d38, TAG_COUNT >= 99) are milliwatts and absent from the tag table until a
+# firmware reports them again. A firmware with TAG_TELEM_ENUM_COUNT below RAIL_POWER_MIN_TAG_COUNT has other
+# meanings at 88-94, so those tags are only read when the count says the firmware has them.
+RAIL_POWER_TAGS = {
+    "GDDR_WEST_IO_POWER": 73,
+    "GDDR_EAST_IO_POWER": 74,
+    "VCOREM_POWER": 88,
+    "SERDES_VDDL_POWER": 89,
+    "SERDES_VDD_POWER": 90,
+    "SERDES_VDDH_POWER": 91,
+    "GDDR_VDDR_POWER": 92,
+    "GDDR_VDDA_EAST_POWER": 93,
+    "GDDR_VDDA_WEST_POWER": 94,
+}
+RAIL_POWER_MW_FROM_TAG = 88  # tags from here on are milliwatts and exist only with TAG_TELEM_ENUM_COUNT >= 99
+RAIL_POWER_MIN_TAG_COUNT = 99
+RAIL_POWER_SCALE = {
+    name: (0.001 if tag >= RAIL_POWER_MW_FROM_TAG else 1.0)
+    for name, tag in RAIL_POWER_TAGS.items()
+}
 
 # ARC messages for the telemetry interval knob and the DVFS counters
 MSG_CHARACTERISATION = 0xC6
@@ -129,22 +160,43 @@ def read_tag(chip, tag: int) -> int | None:
         return None
 
 
-class ArbReader:
-    """AICLK arbiter / kernel throttler / telemetry interval tags, which the pyluwen struct does not expose."""
+class TagReader:
+    """Tags the pyluwen struct does not expose, read by number from the telemetry table: AICLK arbiter, kernel
+    throttler, telemetry interval and the per-rail power tags. Addresses are resolved once per chip."""
 
     def __init__(self, bh_chips: dict):
         self.addrs: dict[int, dict[str, int]] = {}
         self.chips = {}
         for pci, chip in bh_chips.items():
             try:
-                self.addrs[pci] = tag_addresses(chip, ARB_TAGS)
+                want = dict(
+                    ARB_TAGS, **RAIL_POWER_TAGS, TELEM_ENUM_COUNT=TAG_TELEM_ENUM_COUNT
+                )
+                addrs = tag_addresses(chip, want)
+                count_addr = addrs.pop("TELEM_ENUM_COUNT", None)
+                count = (
+                    int(chip.axi_read32(count_addr)) if count_addr is not None else 0
+                )
+                if count < RAIL_POWER_MIN_TAG_COUNT:
+                    for name, tag in RAIL_POWER_TAGS.items():
+                        if tag >= RAIL_POWER_MW_FROM_TAG:
+                            addrs.pop(name, None)
+                self.addrs[pci] = addrs
                 self.chips[pci] = chip
             except Exception as exc:  # noqa: BLE001
-                print(f"arbiter tags unavailable on pci:{pci} ({exc})", flush=True)
+                print(f"telemetry tags unavailable on pci:{pci} ({exc})", flush=True)
         print(
-            f"arbiter tags on {len(self.addrs)} device(s): {sorted({n for a in self.addrs.values() for n in a})}",
+            f"tags on {len(self.addrs)} device(s): {sorted({n for a in self.addrs.values() for n in a})}",
             flush=True,
         )
+
+    def available(self) -> dict[str, int]:
+        """Tag name -> number of chips that have it (for the report)."""
+        found: dict[str, int] = {}
+        for addrs in self.addrs.values():
+            for name in addrs:
+                found[name] = found.get(name, 0) + 1
+        return dict(sorted(found.items()))
 
     def read(self, pci: int) -> dict[str, int]:
         addrs = self.addrs.get(pci)
@@ -157,7 +209,7 @@ class ArbReader:
             }
         except Exception as exc:  # noqa: BLE001
             print(
-                f"arbiter read failed on pci:{pci}; disabled for this device ({exc})",
+                f"tag read failed on pci:{pci}; disabled for this device ({exc})",
                 flush=True,
             )
             self.addrs[pci] = {}
@@ -317,6 +369,10 @@ def chip_row(raw: dict, pci: int, workload: str, arb: dict) -> dict:
     row["AICLK_ARB_MIN_MHZ"] = amin & 0xFFFF if amin >= 0 else -1
     row["KERNEL_THROTTLER"] = arb.get("KERNEL_THROTTLER", -1)
     row["UPDATE_TELEM_SPEED"] = arb.get("UPDATE_TELEM_SPEED", -1)
+    # rail power in watts; -1 = tag absent, 0 = rail not monitored on this board
+    for name, scale in RAIL_POWER_SCALE.items():
+        v = arb.get(name)
+        row[name] = -1 if v is None else (v if scale == 1.0 else v * scale)
     for ctrl, tag in GDDR_TEMP_TAGS.items():
         v = hexval(tag)
         if v is None:
@@ -423,7 +479,9 @@ def parse_args() -> argparse.Namespace:
         "--report", default="", help="JSON report written when the capture stops"
     )
     ap.add_argument(
-        "--no-arb", action="store_true", help="skip the AICLK arbiter / throttler tags"
+        "--no-arb",
+        action="store_true",
+        help="skip the tags read by number (AICLK arbiter, throttler, rail power)",
     )
     ap.add_argument(
         "--restore-interval",
@@ -442,6 +500,7 @@ def new_report() -> dict:
         "counters_max": {},
         "restored": None,
         "restarts": 0,
+        "tags": {},
     }
 
 
@@ -470,7 +529,9 @@ def sample(args: argparse.Namespace) -> int:
                 "chip(s); capturing at the firmware default (needs firmware >= 19.15, counters >= 19.16)",
                 flush=True,
             )
-    arb = None if args.no_arb else ArbReader(bh_chips)
+    arb = None if args.no_arb else TagReader(bh_chips)
+    if arb is not None:
+        report["tags"] = arb.available()
     sink = CsvSink(args.csv)
     rows: dict[int, int] = {}
     failures: dict[int, int] = {}
@@ -570,6 +631,8 @@ def merge_report(total: dict, path: str) -> None:
         total["interval"] = part["interval"]
     if part.get("restored") is not None:
         total["restored"] = part["restored"]
+    if part.get("tags"):
+        total["tags"] = part["tags"]
 
 
 def supervise(args: argparse.Namespace) -> int:
