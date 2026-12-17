@@ -311,10 +311,12 @@ static void tt_d2d_write_config(const struct device *dev)
 	tt_d2d_cfg_write(config, DISABLE_SIDEBAND, config->disable_sideband ? 1U : 0U);
 
 	/*
-	 * LL_TRAINING_COMPLETE is transient; with the diag loop on, the firmware
-	 * parks at DIAG_CMD_WAITING_FOR_COMMAND, which tt_d2d_wait_link() can poll.
+	 * Nothing here sends the firmware diag commands, so leave its command
+	 * loop off: after training the core then parks in WFI instead of
+	 * spinning on its mailbox. LL_DISABLE_VIRTUAL_WIRES stays as the
+	 * progress code for tt_d2d_wait_link() to see.
 	 */
-	tt_d2d_cfg_write(config, DIAG_COMMAND_LOOP_ENABLE, 1U);
+	tt_d2d_cfg_write(config, DIAG_COMMAND_LOOP_ENABLE, 0U);
 
 	/*
 	 * Magic last, and in its own register rather than the parameter table:
