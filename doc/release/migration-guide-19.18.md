@@ -64,5 +64,4 @@ Hosts adopting the device event ring (`TAG_EVENT_RING_ADDR`, 86) should note:
 ## Recommended: Telemetry
 
 - `TAG_COUNT` is now 101. Hosts that size buffers from `TAG_COUNT` should expect the larger table.
-- The new regulator rail power tags (88-94) are in mW, while the existing GDDR IO power tags (73 and 74) are documented in W.
 - `TAG_BOARD_ID_HIGH` and `TAG_BOARD_ID_LOW` come from the legacy board ID. Products with an extended board ID report it in `TAG_BOARD_ID_EXT_HIGH`, `TAG_BOARD_ID_EXT_MIDDLE` and `TAG_BOARD_ID_EXT_LOW` (83-85), flagged by bit 2 (`extended_board_id`) of `TAG_FW_CAPABILITIES_0`.
