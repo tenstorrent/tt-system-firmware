@@ -73,7 +73,7 @@ BUILD_ASSERT(D2D_MEMORY_BASE == TT_D2D_SRAM_OFFSET,
 /* Anything at or past the configuration block would be overwritten by it. */
 #define TT_D2D_IMAGE_MAX TT_D2D_CFG_OFFSET
 
-#define TT_D2D_PROGRESS_CODE_OFFSET ((uint32_t)(DMEM_PROGRESS_CODE_REG - D2D_MEMORY_BASE))
+#define TT_D2D_PROGRESS_CODE_OFFSET ((uint32_t)(TEST_PROGRESS_CODE_REG - D2D_MEMORY_BASE))
 
 #define TT_D2D_SRAM_USED_END (TT_D2D_PROGRESS_CODE_OFFSET + sizeof(uint32_t))
 
