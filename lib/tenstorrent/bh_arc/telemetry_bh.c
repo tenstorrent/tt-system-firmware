@@ -189,20 +189,13 @@ static struct telemetry_table telemetry_table = {
 		[81] = {TAG_EVENT_RING_ADDR, TELEM_OFFSET(TAG_EVENT_RING_ADDR)},
 		[82] = {TAG_GDDR_MRISC_TRANSLATED_ROW,
 			TELEM_OFFSET(TAG_GDDR_MRISC_TRANSLATED_ROW)},
-		[83] = {TAG_VCOREM_POWER, TELEM_OFFSET(TAG_VCOREM_POWER)},
-		[84] = {TAG_SERDES_VDDL_POWER, TELEM_OFFSET(TAG_SERDES_VDDL_POWER)},
-		[85] = {TAG_SERDES_VDD_POWER, TELEM_OFFSET(TAG_SERDES_VDD_POWER)},
-		[86] = {TAG_SERDES_VDDH_POWER, TELEM_OFFSET(TAG_SERDES_VDDH_POWER)},
-		[87] = {TAG_GDDR_VDDR_POWER, TELEM_OFFSET(TAG_GDDR_VDDR_POWER)},
-		[88] = {TAG_GDDR_VDDA_EAST_POWER, TELEM_OFFSET(TAG_GDDR_VDDA_EAST_POWER)},
-		[89] = {TAG_GDDR_VDDA_WEST_POWER, TELEM_OFFSET(TAG_GDDR_VDDA_WEST_POWER)},
-		[90] = {TAG_EFUSE_HARVESTED_TENSIX_COL,
+		[83] = {TAG_EFUSE_HARVESTED_TENSIX_COL,
 			TELEM_OFFSET(TAG_EFUSE_HARVESTED_TENSIX_COL)},
-		[91] = {TAG_EFUSE_HARVESTED_GDDR, TELEM_OFFSET(TAG_EFUSE_HARVESTED_GDDR)},
-		[92] = {TAG_EFUSE_HARVESTED_ETH, TELEM_OFFSET(TAG_EFUSE_HARVESTED_ETH)},
-		[93] = {TAG_EFUSE_HARVESTED_L2CPU, TELEM_OFFSET(TAG_EFUSE_HARVESTED_L2CPU)},
-		[94] = {TAG_GDDR_MRISC_UNRESPONSIVE, TELEM_OFFSET(TAG_GDDR_MRISC_UNRESPONSIVE)},
-		[95] = {TAG_SUBSTRATE_VERSION, TELEM_OFFSET(TAG_SUBSTRATE_VERSION)},
+		[84] = {TAG_EFUSE_HARVESTED_GDDR, TELEM_OFFSET(TAG_EFUSE_HARVESTED_GDDR)},
+		[85] = {TAG_EFUSE_HARVESTED_ETH, TELEM_OFFSET(TAG_EFUSE_HARVESTED_ETH)},
+		[86] = {TAG_EFUSE_HARVESTED_L2CPU, TELEM_OFFSET(TAG_EFUSE_HARVESTED_L2CPU)},
+		[87] = {TAG_GDDR_MRISC_UNRESPONSIVE, TELEM_OFFSET(TAG_GDDR_MRISC_UNRESPONSIVE)},
+		[88] = {TAG_SUBSTRATE_VERSION, TELEM_OFFSET(TAG_SUBSTRATE_VERSION)},
 	},
 };
 /* clang-format on */
@@ -611,20 +604,10 @@ void telemetry_platform_update(void)
 	telemetry[TAG_MAX_GDDR_TEMP] = telemetry_internal_data.gddr_temps.max_temp;
 	telemetry[TAG_INPUT_POWER] = GetInputPower(); /* Input power - reported in W */
 	telemetry[TAG_SMBUS_ERRORS] = smbus_target_get_error_count(smbus_target_dev);
-	const float *rail_power = telemetry_internal_data.rail_power;
-
 	/* reported in W, truncated to uint32_t */
-	telemetry[TAG_GDDR_WEST_IO_POWER] = rail_power[POWER_RAIL_GDDR_IO_WEST];
+	telemetry[TAG_GDDR_WEST_IO_POWER] = telemetry_internal_data.gddr_io_power_west;
 	/* reported in W, truncated to uint32_t */
-	telemetry[TAG_GDDR_EAST_IO_POWER] = rail_power[POWER_RAIL_GDDR_IO_EAST];
-	/* reported in mW, truncated to uint32_t */
-	telemetry[TAG_VCOREM_POWER] = rail_power[POWER_RAIL_VCOREM] * 1000.0f;
-	telemetry[TAG_SERDES_VDDL_POWER] = rail_power[POWER_RAIL_SERDES_VDDL] * 1000.0f;
-	telemetry[TAG_SERDES_VDD_POWER] = rail_power[POWER_RAIL_SERDES_VDD] * 1000.0f;
-	telemetry[TAG_SERDES_VDDH_POWER] = rail_power[POWER_RAIL_SERDES_VDDH] * 1000.0f;
-	telemetry[TAG_GDDR_VDDR_POWER] = rail_power[POWER_RAIL_GDDR_VDDR] * 1000.0f;
-	telemetry[TAG_GDDR_VDDA_EAST_POWER] = rail_power[POWER_RAIL_GDDR_VDDA_EAST] * 1000.0f;
-	telemetry[TAG_GDDR_VDDA_WEST_POWER] = rail_power[POWER_RAIL_GDDR_VDDA_WEST] * 1000.0f;
+	telemetry[TAG_GDDR_EAST_IO_POWER] = telemetry_internal_data.gddr_io_power_east;
 	telemetry[TAG_NOP_START_COUNT] = GetStartNOPCount();
 	telemetry[TAG_NOP_ON_DURATION] = GetNOPOnDuration(telemetry_update_interval_ms());
 	telemetry[TAG_TIMER_HEARTBEAT]++; /* Incremented every time the timer is called */

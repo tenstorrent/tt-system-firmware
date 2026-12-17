@@ -7,7 +7,7 @@ We are pleased to announce the release of TT System Firmware version 19.18.0 ðŸ¥
 Major enhancements with this release include:
 
 - Device event ring: firmware can now tell the host asynchronously when something happens, starting with tile events
-- Telemetry reporting for every board regulator rail and for efuse-harvested tiles
+- Telemetry reporting for efuse-harvested tiles
 - GDDR MRISC 2.18 with 2D CA eye centering
 - Galaxy 2 bring-up, including extended board ID support
 - Harvest-independent DRAM endpoints on Galaxy CF
@@ -37,7 +37,6 @@ Major enhancements with this release include:
 
 - Rename `TAG_TDP` (7) and `TAG_TDP_LIMIT_MAX` (64) to `TAG_VCORE_POWER` and `TAG_VCORE_POWER_LIMIT_MAX`. The tag numbers are unchanged.
 - Report the HDMA change in bit 3 (`hdma_host_channel_1`) of `TAG_FW_CAPABILITIES_0` and `TAG_FW_ACTIVE_CONFIG_0`.
-- Report power in mW for every board regulator rail (VCOREM, SERDES VDDL/VDD/VDDH, GDDR VDDR, GDDR VDDA east/west), in addition to GDDR IO. At the ~1 ms DVFS cadence, each GDDR IO rail refreshes every 2 ms and each other rail every 8 ms.
 - Add the extended board ID fields (83-85) to telemetry for products that use an extended board ID.
 - Add `TAG_CCFGOVR_STATE` (81), the state of the `ccfgovra` and `ccfgovrb` banks and whether the applied bank holds an override, and `TAG_CCFGOVR_SEQ` (82), the applied bank's sequence number.
 - Add efuse-harvested bitmaps: `TAG_EFUSE_HARVESTED_TENSIX_COL` (95), `TAG_EFUSE_HARVESTED_GDDR` (96), `TAG_EFUSE_HARVESTED_ETH` (97) and `TAG_EFUSE_HARVESTED_L2CPU` (98), for the Tensix columns, GDDR instances, Ethernet instances and L2CPU clusters respectively.
