@@ -435,7 +435,12 @@ int tt_d2d_wait_link(const struct device *dev, k_timeout_t timeout)
 	do {
 		code = tt_d2d_progress_code(dev);
 
-		if (code == LL_TRAINING_COMPLETE || code == DIAG_CMD_WAITING_FOR_COMMAND) {
+		/*
+		 * The firmware reports LL_DISABLE_VIRTUAL_WIRES once the link
+		 * layer is running, and moves on to DIAG_CMD_WAITING_FOR_COMMAND
+		 * if the diag loop is on.
+		 */
+		if (code == LL_DISABLE_VIRTUAL_WIRES || code == DIAG_CMD_WAITING_FOR_COMMAND) {
 			LOG_DBG("%s: link trained", dev->name);
 			return 0;
 		}
