@@ -14,6 +14,7 @@ void PostCm2DmMsg(Cm2DmMsgId msg_id, uint32_t data);
 int32_t Cm2DmMsgReqSmbusHandler(uint8_t *data, uint8_t *size);
 int32_t Cm2DmMsgAckSmbusHandler(const uint8_t *data, uint8_t size);
 
+void IssueChipReset(Cm2DmResetLevel reset_level);
 void ChipResetRequest(void *arg);
 void UpdateFanSpeedRequest(uint32_t fan_speed);
 void UpdateForcedFanSpeedRequest(uint32_t fan_speed);
