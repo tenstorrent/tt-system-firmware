@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+config TT_SEP_BL1
+	bool "SEP BL1 boot services"
+	help
+	  Unsecured SEP BL1 path: stage the BUN1 SEP BL0 loaded for SMC BL0P5,
+	  load and start BL0P5, check that it runs, and acknowledge the BUN2
+	  and BUN3 validation doorbells from SMC BL0P5 and SMC BL1.
+	  MMIO and status reporting are supplied by platform ops.
+
+if TT_SEP_BL1
+
+config TT_SEP_BL1_SMC_RUNNING_TIMEOUT_MS
+	int "Time for SMC BL0P5 to ask for BUN2 after release (ms)"
+	default 5000
+	help
+	  After SEP BL1 releases the SMC, SMC BL0P5 must write WAIT_FOR_BUNDLE
+	  to the host-boot-state register within this time, or SEP BL1 reports
+	  that the SMC did not start.
+
+config TT_SEP_BL1_DOORBELL_TIMEOUT_MS
+	int "Time to wait for each bundle validation doorbell (ms)"
+	default 60000
+	help
+	  Time SEP BL1 waits for the SMC to ask for validation of each bundle
+	  (BUN2 from SMC BL0P5, then BUN3 from SMC BL1). This includes the time
+	  the host takes to stage the bundle, and for BUN3 the time SMC BL1
+	  takes to bring up Mimir.
+
+endif # TT_SEP_BL1
