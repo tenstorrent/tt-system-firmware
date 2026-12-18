@@ -2,12 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+import os
 from pathlib import Path
 
 import pytest
 import requests
 
 logger = logging.getLogger(__name__)
+
+# Tests that download release assets from GitHub are flaky in CI (slow or stalled
+# downloads), so they are skipped unless explicitly enabled.
+RUN_NETWORK_TESTS = os.environ.get("TT_RUN_NETWORK_TESTS") == "1"
 
 
 @pytest.fixture(scope="session")
@@ -19,6 +24,8 @@ def fwbundle_cache(tmp_path_factory: pytest.TempPathFactory):
     tests and must be treated as read-only: tests that modify a bundle must copy
     it into their own temporary directory first.
     """
+    if not RUN_NETWORK_TESTS:
+        pytest.skip("network test; set TT_RUN_NETWORK_TESTS=1 to run")
     cache_dir = tmp_path_factory.mktemp("fwbundles")
 
     def get(url: str) -> Path:
