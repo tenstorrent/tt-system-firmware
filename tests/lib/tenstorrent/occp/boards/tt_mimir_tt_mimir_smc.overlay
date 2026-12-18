@@ -25,6 +25,8 @@
 };
 
 &i3c1 {
+	/* The test drives the remote SMC as a controller; the role defaults to target */
+	tenstorrent,i3c-role = "controller";
 	status = "okay";
 	input-clock-frequency = <DT_FREQ_M(150)>;
 	i3c-scl-hz = <DT_FREQ_M(12)>; /* 12 MHz I3C SCL frequency */
