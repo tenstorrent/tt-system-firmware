@@ -82,6 +82,12 @@ static void after(void *fixture)
 	set_asic_state(A0State);
 }
 
+/**
+ * @brief While VR HOT is deasserted, AICLK is not limited and no reset is requested.
+ * @details Waits past the reset timeout with the pin deasserted. Checks the VR HOT arbiter stays
+ * disabled and no ASIC reset request is sent.
+ * @ingroup tests_bh_arc_throttler
+ */
 ZTEST(throttler, test_vr_hot_deasserted_does_not_limit)
 {
 	zassert_false(vr_hot_arb_enabled());
@@ -93,6 +99,13 @@ ZTEST(throttler, test_vr_hot_deasserted_does_not_limit)
 	zassert_false(drain_cm2dm_reset_requested());
 }
 
+/**
+ * @brief Asserting VR HOT caps AICLK at 800 MHz until the pin deasserts.
+ * @details Requests fmax through the busy arbiter, then asserts the pin. Checks the VR HOT arbiter
+ * is the effective max and the target is 800 MHz, and that the target returns to fmax once the pin
+ * deasserts.
+ * @ingroup tests_bh_arc_throttler
+ */
 ZTEST(throttler, test_vr_hot_asserted_limits_aiclk)
 {
 	enum aiclk_arb_max effective_arb = aiclk_arb_max_count;
@@ -122,6 +135,12 @@ ZTEST(throttler, test_vr_hot_asserted_limits_aiclk)
 	SetAiclkArbMin(aiclk_arb_min_busy, GetAiclkFmin());
 }
 
+/**
+ * @brief VR HOT asserted for the full timeout requests one ASIC reset.
+ * @details Holds the pin asserted. Checks no reset request is sent just before the 4 second
+ * timeout, one is sent just after, and it is not repeated on later passes.
+ * @ingroup tests_bh_arc_throttler
+ */
 ZTEST(throttler, test_vr_hot_sustained_requests_reset)
 {
 	set_vr_hot(true);
@@ -142,6 +161,12 @@ ZTEST(throttler, test_vr_hot_sustained_requests_reset)
 	zassert_false(drain_cm2dm_reset_requested(), "reset requested more than once");
 }
 
+/**
+ * @brief Deasserting VR HOT restarts the reset timeout.
+ * @details Asserts the pin for two periods that together exceed the timeout, with a deassert in
+ * between. Checks no reset request is sent.
+ * @ingroup tests_bh_arc_throttler
+ */
 ZTEST(throttler, test_vr_hot_deassert_restarts_timeout)
 {
 	set_vr_hot(true);
