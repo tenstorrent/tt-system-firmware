@@ -9,6 +9,7 @@ scripts/check_sysfw_compliance.py            # checks commits in origin/main..HE
 scripts/check_sysfw_compliance.py --fix      # first auto-format changed C/C++ (clang-format) and Python (ruff)
 ```
 
+- `/pr-ready` runs the same check and summarizes failures with suggested fixes.
 - It checks **commits**, not the working tree. Commit first, then run it; if `--fix` changed files, fold the changes into the right commit (fixup/amend). Do not add "fix formatting" commits.
 - CI runs this exact script (`.github/workflows/compliance.yml`), so a local pass means a CI pass. Details of failures are in `compliance.xml`.
 - Never bypass with `--no-verify`. Never push or open a PR while it fails.
