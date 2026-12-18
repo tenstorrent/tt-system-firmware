@@ -73,6 +73,14 @@ runs:
         if [ -n "$SINGLE_CHIP_MESH_GRAPH_DESC" ]; then
           isolation_flags+=(--mesh-graph-desc "$HOME/$SINGLE_CHIP_MESH_GRAPH_DESC")
         fi
+        # mem_bench calls setenv() for these three variables at the start of
+        # main(). The Tracy listener thread reads the environment at the
+        # same time, and in glibc 2.35 a setenv() that adds a variable can
+        # free the array that getenv() is reading (tt-metal issue 64717).
+        # The process then gets a segmentation fault before it prints
+        # anything. Set the variables here, with the values that mem_bench
+        # uses, so that its setenv() calls add nothing.
+        mem_bench_env=(TT_METAL_SLOW_DISPATCH_MODE=true TT_METAL_CLEAR_L1=1 TT_LOGGER_LEVEL=FATAL)
         rc=0
         for i in $(seq 1 "$PCIE_TEST_LOOPS"); do
           echo "::group::PCIe test loop $i: smi reset"
@@ -88,6 +96,7 @@ runs:
 
           echo "::group::PCIe test loop $i: read test"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-read \
+            env "${mem_bench_env[@]}" \
             bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
             "${isolation_flags[@]}" --no-log-groups \
             ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
@@ -98,6 +107,7 @@ runs:
 
           echo "::group::PCIe test loop $i: write test"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-write \
+            env "${mem_bench_env[@]}" \
             bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
             "${isolation_flags[@]}" --no-log-groups \
             ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
@@ -121,6 +131,8 @@ runs:
         if [ -n "$SINGLE_CHIP_MESH_GRAPH_DESC" ]; then
           isolation_flags+=(--mesh-graph-desc "$HOME/$SINGLE_CHIP_MESH_GRAPH_DESC")
         fi
+        # See the "PCIe test (tt-smi -r)" step for why these are set.
+        mem_bench_env=(TT_METAL_SLOW_DISPATCH_MODE=true TT_METAL_CLEAR_L1=1 TT_LOGGER_LEVEL=FATAL)
         rc=0
         for i in $(seq 1 "$PCIE_TEST_LOOPS"); do
           echo "::group::PCIe test loop $i: smi reset"
@@ -136,6 +148,7 @@ runs:
 
           echo "::group::PCIe test loop $i: read test"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-read \
+            env "${mem_bench_env[@]}" \
             bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
             "${isolation_flags[@]}" --no-log-groups \
             ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
@@ -146,6 +159,7 @@ runs:
 
           echo "::group::PCIe test loop $i: write test"
           LOG_DIR=$ITER_DIR/pcie-test/$i/pcie-write \
+            env "${mem_bench_env[@]}" \
             bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/run-metal-test-multi-device.sh" \
             "${isolation_flags[@]}" --no-log-groups \
             ./build/tools/mem_bench --num-devices "$NUM_DEVICES" -- \
