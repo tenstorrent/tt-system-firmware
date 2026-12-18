@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/byteorder.h>
@@ -39,6 +42,11 @@ static uint32_t kernel_throttler_stop_nops_freq_default;
 
 #define kThrottlerAiclkScaleFactor 500.0F
 #define DEFAULT_BOARD_POWER_LIMIT  150
+
+/* AICLK ceiling applied for as long as the regulator reports VR HOT */
+#define VR_HOT_AICLK_LIMIT_MHZ  800.0F
+/* VR HOT asserted continuously for this long puts the ASIC in reset */
+#define VR_HOT_RESET_TIMEOUT_MS 4000
 
 LOG_MODULE_REGISTER(throttler);
 
@@ -288,6 +296,8 @@ void InitThrottlers(void)
 
 	SetAiclkArbMax(aiclk_arb_max_doppler_critical, GetAiclkFmin());
 	EnableArbMax(aiclk_arb_max_doppler_critical, false); /* enabled when limit triggered */
+
+	InitVrHot();
 }
 
 static void UpdateThrottler(ThrottlerId id, float value)
@@ -427,6 +437,76 @@ static void UpdateKernelThrottler(float current_power, float vcore_power_limit)
 	}
 }
 
+/* VR HOT is only wired to the ASIC on boards that describe it in devicetree */
+#define VR_HOT_NODE DT_NODELABEL(vr_hot)
+
+#if DT_NODE_EXISTS(VR_HOT_NODE)
+static const struct gpio_dt_spec vr_hot_gpio = GPIO_DT_SPEC_GET(VR_HOT_NODE, gpios);
+static bool vr_hot_gpio_ready;
+#endif
+
+void InitVrHot(void)
+{
+	SetAiclkArbMax(aiclk_arb_max_vr_hot, VR_HOT_AICLK_LIMIT_MHZ);
+	EnableArbMax(aiclk_arb_max_vr_hot, false); /* enabled while VR HOT is asserted */
+
+#if DT_NODE_EXISTS(VR_HOT_NODE)
+	if (!gpio_is_ready_dt(&vr_hot_gpio)) {
+		LOG_ERR("VR HOT GPIO not ready");
+		return;
+	}
+
+	int ret = gpio_pin_configure_dt(&vr_hot_gpio, GPIO_INPUT);
+
+	if (ret != 0) {
+		LOG_ERR("VR HOT GPIO configure failed: %d", ret);
+		return;
+	}
+
+	vr_hot_gpio_ready = true;
+#endif
+}
+
+static bool VrHotAsserted(void)
+{
+#if DT_NODE_EXISTS(VR_HOT_NODE)
+	/* Logical level: the devicetree flags account for the signal being active low */
+	return vr_hot_gpio_ready && gpio_pin_get_dt(&vr_hot_gpio) > 0;
+#else
+	return false;
+#endif
+}
+
+void UpdateVrHot(void)
+{
+	static bool tracking;
+	static bool reset_requested;
+	static int64_t hot_start_time;
+
+	bool hot = VrHotAsserted();
+
+	EnableArbMax(aiclk_arb_max_vr_hot, hot);
+
+	if (!hot) {
+		tracking = false;
+		reset_requested = false;
+		return;
+	}
+
+	int64_t now = k_uptime_get();
+
+	if (!tracking) {
+		tracking = true;
+		hot_start_time = now;
+		LOG_WRN("VR HOT asserted, limiting AICLK to %u MHz",
+			(uint32_t)VR_HOT_AICLK_LIMIT_MHZ);
+	} else if (!reset_requested && now - hot_start_time >= VR_HOT_RESET_TIMEOUT_MS) {
+		LOG_ERR("VR HOT asserted for >= %d ms, resetting ASIC", VR_HOT_RESET_TIMEOUT_MS);
+		reset_requested = true;
+		IssueChipReset(kCm2DmResetLevelAsic);
+	}
+}
+
 void CalculateThrottlers(void)
 {
 	TelemetryInternalData telemetry_internal_data;
@@ -453,6 +533,8 @@ void CalculateThrottlers(void)
 	for (ThrottlerId i = 0; i < kThrottlerCount; i++) {
 		UpdateThrottlerArb(i);
 	}
+
+	UpdateVrHot();
 }
 
 uint8_t ThrottlerSetKernelThrottlerEnabled(uint32_t enabled)
