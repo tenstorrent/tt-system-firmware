@@ -165,6 +165,21 @@ int tt_d2d_reset_release(const struct device *dev)
 	const struct tt_d2d_config *config = dev->config;
 	uintptr_t strap = config->base + TT_D2D_STRAP_RESET_OFFSET;
 	TT_D2D_STRAP_RESET_reg_u reset = {.val = 0};
+	uint64_t mesh0 = 0;
+
+#ifdef CONFIG_SOC_TT_MIMIR_SMC
+	/*
+	 * The strap block is 32 bits wide, so each 64-bit store below also
+	 * writes the register after RESET, MESH_0, with its high word. Nothing
+	 * programs MESH_0 on Mimir: it keeps its reset value, which is 0 but
+	 * for LOCAL_NODE_ID_X, the tile's index (d2d0 is tile 0, d2d1 tile 1).
+	 * Store that value back so the tile keeps its NoC node id.
+	 */
+	D2D_0_STRAP_MESH_0_reg_u mesh = {.val = 0};
+
+	mesh.f.local_node_id_x = (config->base == D2D_1_REG_MAP_BASE_ADDR) ? 1 : 0;
+	mesh0 = (uint64_t)mesh.val << 32;
+#endif
 
 	/*
 	 * One reset per write, in the order the hardware requires, so each is
@@ -174,25 +189,25 @@ int tt_d2d_reset_release(const struct device *dev)
 	 * the rest of the tile which is written 32 bits at a time.
 	 */
 	reset.f.d2d_noc_reset_n = 1;
-	sys_write64(reset.val, strap);
+	sys_write64(mesh0 | reset.val, strap);
 
 	reset.f.d2d_i_apb_resetn = 1;
-	sys_write64(reset.val, strap);
+	sys_write64(mesh0 | reset.val, strap);
 
 	reset.f.d2d_sys_rst_ni = 1;
-	sys_write64(reset.val, strap);
+	sys_write64(mesh0 | reset.val, strap);
 
 	reset.f.d2d_ll_aresetn = 1;
-	sys_write64(reset.val, strap);
+	sys_write64(mesh0 | reset.val, strap);
 
 	reset.f.d2d_i_axi4l_aresetn = 1;
-	sys_write64(reset.val, strap);
+	sys_write64(mesh0 | reset.val, strap);
 
 	reset.f.d2d_qnp_aresetn = 1;
-	sys_write64(reset.val, strap);
+	sys_write64(mesh0 | reset.val, strap);
 
 	reset.f.noc2axi_reset_n = 1;
-	sys_write64(reset.val, strap);
+	sys_write64(mesh0 | reset.val, strap);
 
 	LOG_DBG("%s: subsystem resets released (straps 0x%02x)", dev->name, reset.val);
 
