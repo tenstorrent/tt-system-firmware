@@ -34,10 +34,17 @@ PCIE_DEFAULT_WIDTH = 16
 # Expected PCIe link per board: the generation, and the link widths that are
 # accepted. "widths_behind_bus" overrides expected "widths" for certain bdfs
 BOARD_PCIE_EXPECTATIONS = {
+    # Each of the four UBBs has one x8 link to the host, on ASIC 6. The
+    # other seven chips of a UBB have x1 links.
     "bh-galaxy-revc": {
         "gen": 5,
         "widths": (1,),
-        "widths_behind_bus": {"0000:06": (8,)},
+        "widths_behind_bus": {
+            "0000:06": (8,),
+            "0000:46": (8,),
+            "0000:86": (8,),
+            "0000:c6": (8,),
+        },
     },
     "quietbox2": {"gen": 4, "widths": (4, 8)},
     "loudbox": {"gen": 5, "widths": (16,)},
