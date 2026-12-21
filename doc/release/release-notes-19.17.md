@@ -1,3 +1,17 @@
+# v19.17.3
+
+We are pleased to announce the release of TT System Firmware version 19.17.3 🥳🎉.
+
+This is a patch release on top of v19.17.2. It includes the following updates for `orion_slt` boards:
+- Adding `product_spec_harvesting.eth_mux_harvest_disabled` to the firmware table, set only for `orion_slt`.
+  ETH 4/5/6 and ETH 7/8/9 each share one SerDes through a mux, so the SMC normally disables the middle
+  port (ETH5 / ETH8) of a group in which no port is fused bad. With the flag set that step is skipped
+  and every ETH port that is not fused bad stays enabled.
+  - The ETH SerDes mux still selects ETH 4/6 and ETH 7/9 at boot, the same ports as before.
+  - The flag can be overridden per board through `CCFGOVR`.
+
+No other boards are affected: the flag is false in every other board table, which keeps the existing behaviour.
+
 # v19.17.2
 
 We are pleased to announce the release of TT System Firmware version 19.17.2 🥳🎉.
