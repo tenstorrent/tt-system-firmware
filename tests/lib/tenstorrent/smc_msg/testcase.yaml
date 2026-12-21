@@ -1,0 +1,6 @@
+tests:
+  lib.tenstorrent.smc_msg:
+    platform_allow: native_sim
+    integration_platforms:
+      - native_sim
+    tags: smc_msg
