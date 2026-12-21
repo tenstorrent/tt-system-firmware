@@ -89,4 +89,5 @@ product_spec_harvesting {
   dram_disable_count: 0
   eth_disabled: false
   tensix_col_disable_count: 0
+  eth_mux_harvest_disabled: false
 }

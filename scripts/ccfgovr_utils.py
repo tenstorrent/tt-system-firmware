@@ -76,6 +76,7 @@ FIELDS = {
     "pci0_property_table.max_pcie_speed": (7, 1),
     "pci1_property_table.max_pcie_speed": (8, 1),
     "eth_property_table.eth_speed_override": (9, 3),
+    "product_spec_harvesting.eth_mux_harvest_disabled": (10, 4),
 }
 
 BOOT_STATUS0 = 0x80030408

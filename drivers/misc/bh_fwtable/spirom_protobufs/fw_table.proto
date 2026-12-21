@@ -127,5 +127,6 @@ message FwTable {
     uint32 dram_disable_count = 1;
     bool eth_disabled = 2;
     uint32 tensix_col_disable_count = 3;
+    bool eth_mux_harvest_disabled = 4;
   }
 }

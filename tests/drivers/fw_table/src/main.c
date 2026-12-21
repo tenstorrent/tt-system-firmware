@@ -173,6 +173,17 @@ static size_t encode_pci_speed_override(uint8_t *out, size_t out_size, uint8_t i
 	return encode_override(&ovr, out, out_size);
 }
 
+static size_t encode_eth_mux_harvest_disable_override(uint8_t *out, size_t out_size, bool enabled)
+{
+	FwTableOverride ovr = FwTableOverride_init_zero;
+
+	ovr.has_product_spec_harvesting = true;
+	ovr.product_spec_harvesting.has_eth_mux_harvest_disabled = true;
+	ovr.product_spec_harvesting.eth_mux_harvest_disabled = enabled;
+
+	return encode_override(&ovr, out, out_size);
+}
+
 static size_t encode_gddr_therm_trip_override(uint8_t *out, size_t out_size, bool enabled)
 {
 	FwTableOverride ovr = FwTableOverride_init_zero;
@@ -878,4 +889,60 @@ ZTEST(bh_fwtable_ccfgovr, test_every_override_field_is_merged)
 					  leaf.tag);
 		} while (pb_field_iter_next(&leaf));
 	} while (pb_field_iter_next(&top));
+}
+
+/**
+ * @brief Test that the ETH mux harvest rule can be switched off by an override
+ */
+ZTEST(bh_fwtable_ccfgovr, test_eth_mux_harvest_disable_override_applies)
+{
+	FwTable *t = (FwTable *)tt_bh_fwtable_get_fw_table(fwtable_dev);
+	uint8_t body[16];
+	size_t body_len = encode_eth_mux_harvest_disable_override(body, sizeof(body), true);
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+
+	t->product_spec_harvesting.tensix_col_disable_count = 2U;
+	write_bank(BANK_A_ADDR, &hdr, body, body_len);
+
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+	zassert_true(t->product_spec_harvesting.eth_mux_harvest_disabled,
+		     "expected override to set eth_mux_harvest_disabled");
+	zassert_equal(t->product_spec_harvesting.tensix_col_disable_count, 2U,
+		      "the override must not clobber the rest of the message");
+}
+
+/**
+ * @brief Test that an explicit false override restores the rule on a cmfwcfg that disables it
+ */
+ZTEST(bh_fwtable_ccfgovr, test_eth_mux_harvest_disable_override_of_false_clears)
+{
+	FwTable *t = (FwTable *)tt_bh_fwtable_get_fw_table(fwtable_dev);
+	uint8_t body[16];
+	size_t body_len = encode_eth_mux_harvest_disable_override(body, sizeof(body), false);
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+
+	t->product_spec_harvesting.eth_mux_harvest_disabled = true;
+	write_bank(BANK_A_ADDR, &hdr, body, body_len);
+
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+	zassert_false(t->product_spec_harvesting.eth_mux_harvest_disabled,
+		      "an explicit false must survive the merge and clear the cmfwcfg value");
+}
+
+/**
+ * @brief Test that an override without the field leaves the cmfwcfg value alone
+ */
+ZTEST(bh_fwtable_ccfgovr, test_eth_mux_harvest_disable_untouched_without_override)
+{
+	FwTable *t = (FwTable *)tt_bh_fwtable_get_fw_table(fwtable_dev);
+	uint8_t body[16];
+	size_t body_len = encode_vcore_power_limit_override(body, sizeof(body), 175);
+	struct ccfgovr_bank_hdr hdr = {.magic = CCFGOVR_MAGIC, .seq = 2};
+
+	t->product_spec_harvesting.eth_mux_harvest_disabled = true;
+	write_bank(BANK_A_ADDR, &hdr, body, body_len);
+
+	tt_bh_fwtable_apply_ccfgovr(fwtable_dev);
+	zassert_true(t->product_spec_harvesting.eth_mux_harvest_disabled,
+		     "fields absent from the override must keep their cmfwcfg value");
 }
