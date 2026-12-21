@@ -205,14 +205,27 @@ static int CalculateHarvesting(void)
 			HarvestingSLTFuses();
 		}
 
-		/* Eth handling */
-		/* Only enable 2 of 3 in eth {4,5,6} */
-		if (FIELD_GET(GENMASK(6, 4), tile_enable.eth_enabled) == BIT_MASK(3)) {
-			tile_enable.eth_enabled &= ~BIT(5);
-		}
-		/* Only enable 2 of 3 in eth {7,8,9} */
-		if (FIELD_GET(GENMASK(9, 7), tile_enable.eth_enabled) == BIT_MASK(3)) {
-			tile_enable.eth_enabled &= ~BIT(8);
+		/* Eth handling
+		 * ETH {4,5,6} share SerDes 2 and ETH {7,8,9} share SerDes 5 through a mux, so a
+		 * product can only run 2 of each 3. When nothing in a group is fused bad, pick the
+		 * middle port as the one to leave off.
+		 *
+		 * product_spec_harvesting.eth_mux_harvest_disabled turns this off. It is clear by
+		 * default, so products keep the rule. With it set every port that is not fused bad
+		 * stays enabled and clocked:
+		 * for SLT, the host selects the mux itself per test round and must be able to
+		 * exercise all three, otherwise ETH5/ETH8 are never tested and are fused as good.
+		 */
+		if (!tt_bh_fwtable_get_fw_table(fwtable_dev)
+			     ->product_spec_harvesting.eth_mux_harvest_disabled) {
+			/* Only enable 2 of 3 in eth {4,5,6} */
+			if (FIELD_GET(GENMASK(6, 4), tile_enable.eth_enabled) == BIT_MASK(3)) {
+				tile_enable.eth_enabled &= ~BIT(5);
+			}
+			/* Only enable 2 of 3 in eth {7,8,9} */
+			if (FIELD_GET(GENMASK(9, 7), tile_enable.eth_enabled) == BIT_MASK(3)) {
+				tile_enable.eth_enabled &= ~BIT(8);
+			}
 		}
 
 		/* Soft harvesting for Tensix, ETH, GDDR, Tensix based on product spec */

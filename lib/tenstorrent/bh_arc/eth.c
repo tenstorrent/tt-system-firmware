@@ -107,6 +107,11 @@ void SetupEthSerdesMux(uint32_t eth_enabled)
 	pcie_misc_cntl3_reg.val = ReadReg(RESET_UNIT_PCIE_MISC_CNTL_3_REG_ADDR);
 	pcie1_misc_cntl3_reg.val = ReadReg(RESET_UNIT_PCIE1_MISC_CNTL_3_REG_ADDR);
 
+	/* When all three ports of a group are enabled (eth_mux_harvest_disabled set in the
+	 * fw_table, e.g. Orion SLT) the mux should still be programmed: make the boot-time
+	 * port selection match the production case.
+	 */
+
 	/* 4,5,6 */
 	if (!IS_BIT_SET(eth_enabled, 4)) {
 		pcie_misc_cntl3_reg.f.mux_sel = 0b11;
@@ -114,6 +119,8 @@ void SetupEthSerdesMux(uint32_t eth_enabled)
 		pcie_misc_cntl3_reg.f.mux_sel = 0b10;
 	} else if (!IS_BIT_SET(eth_enabled, 6)) {
 		pcie_misc_cntl3_reg.f.mux_sel = 0b00;
+	} else {
+		pcie_misc_cntl3_reg.f.mux_sel = 0b10;
 	}
 
 	/* 7,8,9 */
@@ -123,6 +130,8 @@ void SetupEthSerdesMux(uint32_t eth_enabled)
 		pcie1_misc_cntl3_reg.f.mux_sel = 0b10;
 	} else if (!IS_BIT_SET(eth_enabled, 9)) {
 		pcie1_misc_cntl3_reg.f.mux_sel = 0b11;
+	} else {
+		pcie1_misc_cntl3_reg.f.mux_sel = 0b10;
 	}
 
 	WriteReg(RESET_UNIT_PCIE_MISC_CNTL_3_REG_ADDR, pcie_misc_cntl3_reg.val);

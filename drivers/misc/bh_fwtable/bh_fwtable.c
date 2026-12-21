@@ -447,6 +447,16 @@ void tt_bh_fwtable_apply_ccfgovr(const struct device *dev)
 				ovr.pci1_property_table.max_pcie_speed;
 		}
 
+		if (ovr.has_product_spec_harvesting &&
+		    ovr.product_spec_harvesting.has_eth_mux_harvest_disabled) {
+			LOG_INF("CCFGOVR override: product_spec_harvesting."
+				"eth_mux_harvest_disabled = %u",
+				ovr.product_spec_harvesting.eth_mux_harvest_disabled);
+			data->fw_table.product_spec_harvesting.eth_mux_harvest_disabled =
+				ovr.product_spec_harvesting.eth_mux_harvest_disabled;
+			data->fw_table.has_product_spec_harvesting = true;
+		}
+
 		return;
 	}
 

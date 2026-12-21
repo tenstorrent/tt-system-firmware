@@ -19,7 +19,7 @@ message FwTableOverride {
    * (FwTable field 1) is deliberately reserved here so tt-mod cannot forge
    * a bundle version.
    */
-  reserved 1, 4, 6, 10;
+  reserved 1, 4, 6;
 
   optional ChipLimits chip_limits = 2;
   optional FeatureEnable feature_enable = 3;
@@ -27,6 +27,7 @@ message FwTableOverride {
   optional PciPropertyTable pci0_property_table = 7;
   optional PciPropertyTable pci1_property_table = 8;
   optional EthPropertyTable eth_property_table = 9;
+  optional ProductSpecHarvesting product_spec_harvesting = 10;
 
   message ChipLimits {
 
@@ -76,5 +77,18 @@ message FwTableOverride {
      * Distinct from `bh-mod res`, which clears the override entirely.
      */
     optional uint32 eth_speed_override = 3;
+  }
+
+  message ProductSpecHarvesting {
+
+    reserved 1, 2, 3;
+
+    /*
+     * false: disable the middle port (ETH5 / ETH8) of a mux group in which
+     * no port is fused bad, as products do. true: keep every port that is
+     * not fused bad enabled and clocked. Read once at boot, so a change
+     * takes effect on the next reset.
+     */
+    optional bool eth_mux_harvest_disabled = 4;
   }
 }
