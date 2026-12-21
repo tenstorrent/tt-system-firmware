@@ -748,18 +748,19 @@ class FileImage:
 
 
 def cksum(data: bytes):
-    calculated_checksum = 0
-
+    """
+    Sum the data as little-endian 32-bit words, modulo 2**32. A trailing
+    partial word is zero-extended. Data shorter than one word is not summed:
+    its checksum is 0.
+    """
     if len(data) < 4:
         return 0
 
-    for i in range(0, len(data), 4):
-        value = int.from_bytes(data[i:][:4], "little")
-        calculated_checksum += value
+    nwords = len(data) // 4
+    calculated_checksum = sum(struct.unpack_from(f"<{nwords}I", data))
+    calculated_checksum += int.from_bytes(data[nwords * 4 :], "little")
 
-    calculated_checksum &= 0xFFFFFFFF
-
-    return calculated_checksum
+    return calculated_checksum & 0xFFFFFFFF
 
 
 def mkfs(path: Path, env={"$ROOT": str(ROOT)}, hex=False, all_sections=False) -> bytes:

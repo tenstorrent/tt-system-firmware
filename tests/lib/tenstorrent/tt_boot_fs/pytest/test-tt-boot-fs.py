@@ -263,6 +263,12 @@ def test_tt_boot_fs_cksum():
         (0, b"\x42"),
         (0x42427373, b"\x73\x73\x42\x42"),
         (0x6666AAAA, b"\x73\x73\x42\x42\x37\x37\x24\x24"),
+        # A trailing partial word is zero-extended
+        (0x42427374, b"\x73\x73\x42\x42\x01"),
+        (0x42457574, b"\x73\x73\x42\x42\x01\x02\x03"),
+        # The sum wraps around at 32 bits
+        (0xFFFFFFFE, b"\xff\xff\xff\xff\xff\xff\xff\xff"),
+        (0x00000012, b"\xff\xff\xff\xff\x03\x00\x00\x00\x10"),
     ]
 
     for it in items:
