@@ -655,13 +655,19 @@ int InitNocTranslationFromHarvesting(void)
 
 	uint8_t bad_gddr = GetBadGddr();
 
-	/* At least one of 4,5,6 is not enabled. Use the last one not enabled
-	 * as the one to not skip. Ditto 7,8,9.
+	/* The translated ETH row only has 12 slots, so one of 4,5,6 and one of 7,8,9 is
+	 * skipped. Normally at least one of each group is not enabled (harvesting leaves at
+	 * most 2 of 3 on) and the highest disabled one is skipped. When all three are
+	 * enabled (product_spec_harvesting.eth_mux_harvest_disabled set) fall back to the
+	 * middle port, matching what the harvest rule would have picked; find_msb_set(0)
+	 * is 0 and would otherwise shift by -1.
 	 */
 	uint16_t skip_eth;
+	uint16_t dis_456 = ~tile_enable.eth_enabled & GENMASK(6, 4);
+	uint16_t dis_789 = ~tile_enable.eth_enabled & GENMASK(9, 7);
 
-	skip_eth = 1 << (find_msb_set(~tile_enable.eth_enabled & GENMASK(6, 4)) - 1);
-	skip_eth |= 1 << (find_msb_set(~tile_enable.eth_enabled & GENMASK(9, 7)) - 1);
+	skip_eth = dis_456 ? BIT(find_msb_set(dis_456) - 1) : BIT(5);
+	skip_eth |= dis_789 ? BIT(find_msb_set(dis_789) - 1) : BIT(8);
 
 	InitNocTranslation(pcie_instance, bad_tensix_cols, bad_gddr, skip_eth);
 
