@@ -186,4 +186,16 @@ source "subsys/logging/Kconfig.template.log_config"
 
 rsource "Kconfig.tt_pcie_log"
 
+config TT_SMC_MSG_BH
+	bool "SMC messaging over the Blackhole host interface"
+	default y
+	depends on !TT_SMC_RECOVERY && !TT_BH_ARC_EMUL && TT_MSGQUEUE
+	select TT_SMC_MSG
+	help
+	  Run the SMC messaging core (designed for Grendel) on Blackhole.
+	  Blackhole has no host-facing 64-bit mailbox, so firmware emulates
+	  one in CSM: an admin FIFO and a message FIFO the host appends to,
+	  rung by writing a non-zero value to the ARC MSI catcher. Firmware
+	  reaches host memory through a NOC2AXI TLB to the PCIe tile.
+
 endif
