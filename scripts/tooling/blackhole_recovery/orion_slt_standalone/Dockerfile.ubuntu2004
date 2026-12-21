@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+#
+# Build environment for orion-slt-dmc-recover on Ubuntu 20.04 (glibc 2.31).
+# A PyInstaller binary needs at least the glibc it was built against, so
+# building here makes it run on 20.04 and everything newer.
+#
+# Focal's own python3 is 3.8, too old for the pinned dependencies (>= 3.10), so
+# use a standalone CPython (built for old glibc, ships libpython.so).
+FROM ubuntu:20.04
+ARG UV_VERSION=0.14.0
+ARG PYTHON_VERSION=3.10.22
+ENV UV_PYTHON_INSTALL_DIR=/opt/python
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      binutils ca-certificates curl libusb-1.0-0 \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -LsSf https://astral.sh/uv/${UV_VERSION}/install.sh | UV_INSTALL_DIR=/usr/local/bin sh \
+ && uv python install ${PYTHON_VERSION} \
+ && ln -s "$(uv python find ${PYTHON_VERSION})" /usr/local/bin/python3.10
+ENV PYTHON=/usr/local/bin/python3.10 VENV=/tmp/venv HOME=/tmp
+WORKDIR /src

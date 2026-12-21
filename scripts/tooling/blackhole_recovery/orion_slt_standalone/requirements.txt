@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+#
+# Direct dependencies. Everything (incl. transitive) is held to the versions in
+# requirements.lock.txt by build.sh.
+# pyocd must stay < 0.43 and protobuf >= 5, see README "Building".
+pyocd==0.42.0
+protobuf==7.37.1
+pyluwen==0.10.0
+intelhex==2.3.0
+pykwalify==1.8.0
+imgtool==2.5.2
+PyYAML==6.0.5
+jsonschema==3.2.0
+cmsis-pack-manager==0.6.0
+pyusb==1.3.1
+libusb-package==1.0.30.1
+# Not a direct dependency, but PyInstaller bundles its pkg_resources, and pip
+# freeze leaves it out of the lock file. Newer versions (seen with 79.0.1) make
+# the binary crash at startup: "No module named 'backports'".
+setuptools==59.6.0
