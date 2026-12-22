@@ -89,10 +89,11 @@ jobs:
         shell: bash
         working-directory: ${{ env.HOME }}
     steps:
-      - name: Checkout KMD build script
+      - name: Checkout CI scripts
         uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            .github/actions/link-check
             scripts/ci/build-and-load-kmd.sh
           sparse-checkout-cone-mode: false
           path: tt-system-firmware
@@ -132,6 +133,18 @@ jobs:
           pip install tt-flash==3.10.0
           tt-flash $HOME/fw_pack-*.fwbundle --force
           tt-smi -r
+      - name: Link check before the tests
+        if: ${{ matrix.config.eth-test-expected-links }}
+        # The LinkUp test of tt-metal fails unless every device has
+        # eth-test-expected-links active Ethernet links, then sends data over
+        # every link in both directions. It runs on every board that sets
+        # that field in ci_boards.json.
+        uses: ./tt-system-firmware/.github/actions/link-check
+        with:
+          expected-links: ${{ matrix.config.eth-test-expected-links || '0' }}
+          log-file: /tmp/link_check_before.log
+          output-file: /tmp/link_check_before.json
+
       - name: Patch Test Command
         run: |
           # Patch whisper demo test to run with CI=false to skip the performance checks.
@@ -192,6 +205,15 @@ jobs:
           fi
           dockerfile/upstream_test_images/run_upstream_tests_vanilla.sh ${{ matrix.config.metal-target }} 2>&1 | tee /tmp/container_test_output.log
 
+      - name: Link check after the tests
+        if: ${{ !cancelled() && matrix.config.eth-test-expected-links }}
+        # The same check again, to catch a link that went down during the tests.
+        uses: ./tt-system-firmware/.github/actions/link-check
+        with:
+          expected-links: ${{ matrix.config.eth-test-expected-links || '0' }}
+          log-file: /tmp/link_check_after.log
+          output-file: /tmp/link_check_after.json
+
       - name: Upload Test Output
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
@@ -237,10 +259,11 @@ jobs:
         shell: bash
         working-directory: ${{ env.HOME }}
     steps:
-      - name: Checkout KMD build script
+      - name: Checkout CI scripts
         uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            .github/actions/link-check
             scripts/ci/build-and-load-kmd.sh
           sparse-checkout-cone-mode: false
           path: tt-system-firmware
@@ -288,6 +311,18 @@ jobs:
           sed -i 's/policy: RELAXED/policy: STRICT/' "$HOME/$MESH_GRAPH_DESC"
           grep 'policy: STRICT' "$HOME/$MESH_GRAPH_DESC"
 
+      - name: Link check before the tests
+        if: ${{ matrix.config.eth-test-expected-links }}
+        # The LinkUp test of tt-metal fails unless every device has
+        # eth-test-expected-links active Ethernet links, then sends data over
+        # every link in both directions. It runs on every board that sets
+        # that field in ci_boards.json.
+        uses: ./tt-system-firmware/.github/actions/link-check
+        with:
+          expected-links: ${{ matrix.config.eth-test-expected-links || '0' }}
+          log-file: /tmp/deploy-logs/link_check_before.log
+          output-file: /tmp/deploy-logs/link_check_before.json
+
       - name: Ethernet tests
         if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && matrix.config.metal-deploy-run-eth }}
         timeout-minutes: 120
@@ -333,6 +368,15 @@ jobs:
           ./build/tools/mem_bench --device-id=0 \
             --benchmark_filter='Device Writing Host/size:1073741824/page_size:32768/readers:0/writers:1/host_copy:0/iterations:5/manual_time' \
             2>&1 | tee /tmp/deploy-logs/pcie-write.log
+
+      - name: Link check after the tests
+        if: ${{ !cancelled() && matrix.config.eth-test-expected-links }}
+        # The same check again, to catch a link that went down during the tests.
+        uses: ./tt-system-firmware/.github/actions/link-check
+        with:
+          expected-links: ${{ matrix.config.eth-test-expected-links || '0' }}
+          log-file: /tmp/deploy-logs/link_check_after.log
+          output-file: /tmp/deploy-logs/link_check_after.json
 
       - name: Upload Test Output
         if: ${{ always() }}

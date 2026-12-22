@@ -4,11 +4,12 @@ description: >
   already flashed. The calling job must provide the items below.
 
   Environment variables set on the job: HOME (the tt-metal directory),
-  ARCH_NAME, NUM_DEVICES, PCIE_TEST_LOOPS, ETH_TEST_RUNS, and, for boards
-  that need them, SINGLE_CHIP_MESH_GRAPH_DESC and MESH_GRAPH_DESC.
+  ARCH_NAME, NUM_DEVICES, PCIE_TEST_LOOPS, ETH_TEST_RUNS,
+  ETH_TEST_EXPECTED_LINKS, and, for boards that need them,
+  SINGLE_CHIP_MESH_GRAPH_DESC and MESH_GRAPH_DESC.
 
-  Files: "tt-system-firmware" checked out in the workspace, and a venv with
-  tt-smi at $HOME/.env.
+  Files: "tt-system-firmware" checked out in the workspace, with the
+  link-check action, and a venv with tt-smi at $HOME/.env.
 
   The calling step sets "timeout-minutes" for the whole iteration. A
   composite step has no "timeout-minutes" of its own, so each long step here
@@ -55,6 +56,18 @@ runs:
         /tmp/network-keepalive &
         echo "Network keepalive started."
         mkdir -p "$ITER_DIR"
+
+    - name: Link check before the tests
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && env.ETH_TEST_EXPECTED_LINKS != '0' }}
+      # The link checks run between the tests, so a link that went down is
+      # caught before a later reset can bring it back up. The two Ethernet
+      # tests at the end make the same link count check. The checks run on
+      # every board that sets the link count.
+      uses: ./tt-system-firmware/.github/actions/link-check
+      with:
+        expected-links: ${{ env.ETH_TEST_EXPECTED_LINKS }}
+        log-file: ${{ env.ITER_DIR }}/link_check_before_gtest.log
+        output-file: ${{ env.ITER_DIR }}/link_check_before.json
 
     - name: PCIe test (tt-smi -r)
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
@@ -170,6 +183,14 @@ runs:
         done
         exit $rc
 
+    - name: Link check after the PCIe test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && env.ETH_TEST_EXPECTED_LINKS != '0' }}
+      uses: ./tt-system-firmware/.github/actions/link-check
+      with:
+        expected-links: ${{ env.ETH_TEST_EXPECTED_LINKS }}
+        log-file: ${{ env.ITER_DIR }}/link_check_after_pcie_gtest.log
+        output-file: ${{ env.ITER_DIR }}/link_check_after_pcie.json
+
     - name: DRAM random sizes test
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
       # 60 minutes.
@@ -189,6 +210,14 @@ runs:
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
           -l $ITER_DIR/dram_random_sizes_gtest.log -o $ITER_DIR/dram_random_sizes.json \
           |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh"
+
+    - name: Link check after the DRAM random sizes test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && env.ETH_TEST_EXPECTED_LINKS != '0' }}
+      uses: ./tt-system-firmware/.github/actions/link-check
+      with:
+        expected-links: ${{ env.ETH_TEST_EXPECTED_LINKS }}
+        log-file: ${{ env.ITER_DIR }}/link_check_after_dram_random_sizes_gtest.log
+        output-file: ${{ env.ITER_DIR }}/link_check_after_dram_random_sizes.json
 
     - name: DRAM address hopping
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
@@ -211,6 +240,14 @@ runs:
           -l $ITER_DIR/dram_random_access_gtest.log -o $ITER_DIR/dram_random_access.json \
           |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh"
 
+    - name: Link check after the DRAM address hopping test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && env.ETH_TEST_EXPECTED_LINKS != '0' }}
+      uses: ./tt-system-firmware/.github/actions/link-check
+      with:
+        expected-links: ${{ env.ETH_TEST_EXPECTED_LINKS }}
+        log-file: ${{ env.ITER_DIR }}/link_check_after_dram_address_hopping_gtest.log
+        output-file: ${{ env.ITER_DIR }}/link_check_after_dram_address_hopping.json
+
     - name: DRAM fixed BW test
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
       # 60 minutes.
@@ -230,6 +267,14 @@ runs:
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
           -l $ITER_DIR/dram_fixed_bw_gtest.log -o $ITER_DIR/dram_fixed_bw.json \
           |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh"
+
+    - name: Link check after the DRAM fixed BW test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && env.ETH_TEST_EXPECTED_LINKS != '0' }}
+      uses: ./tt-system-firmware/.github/actions/link-check
+      with:
+        expected-links: ${{ env.ETH_TEST_EXPECTED_LINKS }}
+        log-file: ${{ env.ITER_DIR }}/link_check_after_dram_fixed_bw_gtest.log
+        output-file: ${{ env.ITER_DIR }}/link_check_after_dram_fixed_bw.json
 
     - name: DRAM retention test
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
@@ -264,6 +309,14 @@ runs:
           fi
         done
         exit $rc
+
+    - name: Link check after the DRAM retention test
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && env.ETH_TEST_EXPECTED_LINKS != '0' }}
+      uses: ./tt-system-firmware/.github/actions/link-check
+      with:
+        expected-links: ${{ env.ETH_TEST_EXPECTED_LINKS }}
+        log-file: ${{ env.ITER_DIR }}/link_check_after_dram_retention_gtest.log
+        output-file: ${{ env.ITER_DIR }}/link_check_after_dram_retention.json
 
     - name: DRAM ACT pattern test
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && contains(inputs.board, 'galaxy') }}
@@ -397,6 +450,14 @@ runs:
             || rc=1
         done
         exit $rc
+
+    - name: Link check after the tests
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && env.ETH_TEST_EXPECTED_LINKS != '0' }}
+      uses: ./tt-system-firmware/.github/actions/link-check
+      with:
+        expected-links: ${{ env.ETH_TEST_EXPECTED_LINKS }}
+        log-file: ${{ env.ITER_DIR }}/link_check_after_gtest.log
+        output-file: ${{ env.ITER_DIR }}/link_check_after.json
 
     - name: Upload test output
       if: ${{ always() }}
