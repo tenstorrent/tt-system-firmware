@@ -3,14 +3,14 @@
     {
       "board": "n150",
       "supports_smoke": true,
-      "kmd_build": "2.11.0"
+      "kmd_build": "2.14.0-rc1"
     },
     {
       "board": "whgx",
       "metal-image": "ghcr.io/tenstorrent/tt-metal/upstream-tests-wh-6u:v0.78.0",
       "metal-target": "wh_6u",
       "metal-options": "--cap-add SYS_MODULE --device /dev/tenstorrent --device /dev/ipmi0 --user=root",
-      "kmd_build": "2.11.0"
+      "kmd_build": "2.14.0-rc1"
     }
   ],
   "bh": [
@@ -21,7 +21,7 @@
       "metal-target": "blackhole",
       "arch-name": "blackhole",
       "metal-options": "--cap-add SYS_MODULE --device /dev/tenstorrent --user=root",
-      "kmd_build": "2.11.0"
+      "kmd_build": "2.14.0-rc1"
     },
     {
       "board": "p150a",
@@ -30,7 +30,7 @@
       "metal-target": "blackhole",
       "arch-name": "blackhole",
       "metal-options": "--cap-add SYS_MODULE --device /dev/tenstorrent --user=root",
-      "kmd_build": "2.11.0",
+      "kmd_build": "2.14.0-rc1",
       "power-ci-label": "p150a-power-CI"
     },
     {
@@ -40,7 +40,7 @@
       "metal-target": "blackhole_p300",
       "arch-name": "blackhole",
       "metal-options": "--cap-add SYS_MODULE --device /dev/tenstorrent --user=root",
-      "kmd_build": "2.11.0",
+      "kmd_build": "2.14.0-rc1",
       "power-ci-label": "p300a-power-CI"
     },
     {
@@ -55,7 +55,7 @@
       "eth-test-expected-links": "4",
       "single-chip-mesh-graph-desc": "tt_metal/fabric/mesh_graph_descriptors/p150_mesh_graph_descriptor.textproto",
       "num-devices": "4",
-      "kmd_build": "2.11.0"
+      "kmd_build": "2.14.0-rc1"
     },
     {
       "board": "loudbox",
@@ -67,7 +67,7 @@
       "release-validation-bundle": "combined-fwbundle-testkey",
       "eth-test-expected-links": "8",
       "num-devices": "8",
-      "kmd_build": "2.11.0"
+      "kmd_build": "2.14.0-rc1"
     },
     {
       "board": "bh-galaxy-revc",
@@ -79,7 +79,7 @@
       "release-validation-label": "glx-rc-validate",
       "eth-test-expected-links": "10",
       "num-devices": "32",
-      "kmd_build": "2.11.0",
+      "kmd_build": "2.14.0-rc1",
       "power-ci-label": "bh-galaxy-power-CI",
       "system-power": "ipmi"
     }
