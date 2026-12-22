@@ -5,7 +5,7 @@ description: >
 
   Environment variables set on the job: HOME (the tt-metal directory),
   ARCH_NAME, NUM_DEVICES, PCIE_TEST_LOOPS, ETH_TEST_RUNS, and, for boards
-  that need it, SINGLE_CHIP_MESH_GRAPH_DESC.
+  that need them, SINGLE_CHIP_MESH_GRAPH_DESC and MESH_GRAPH_DESC.
 
   Files: "tt-system-firmware" checked out in the workspace, and a venv with
   tt-smi at $HOME/.env.
@@ -183,6 +183,9 @@ runs:
         DRAM_TEST_TRANSFER_LEN_MODE: 2
         DRAM_TEST_ACCESS_MODE: 0
       run: |
+        if [ -n "$MESH_GRAPH_DESC" ]; then
+          export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+        fi
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
           -l $ITER_DIR/dram_random_sizes_gtest.log -o $ITER_DIR/dram_random_sizes.json \
           |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh"
@@ -201,6 +204,9 @@ runs:
         DRAM_TEST_TRANSFER_LEN_MODE: 0
         DRAM_TEST_ACCESS_MODE: 1
       run: |
+        if [ -n "$MESH_GRAPH_DESC" ]; then
+          export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+        fi
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
           -l $ITER_DIR/dram_random_access_gtest.log -o $ITER_DIR/dram_random_access.json \
           |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh"
@@ -218,6 +224,9 @@ runs:
         DRAM_TEST_TRANSFER_LEN_MODE: 0 # fixed chunk size
         DRAM_TEST_ACCESS_MODE: 0
       run: |
+        if [ -n "$MESH_GRAPH_DESC" ]; then
+          export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+        fi
         python tests/tt_metal/tt_metal/deployment/dram/test_runner.py -q \
           -l $ITER_DIR/dram_fixed_bw_gtest.log -o $ITER_DIR/dram_fixed_bw.json \
           |& bash "$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/hide-build-logs.sh"
@@ -232,6 +241,9 @@ runs:
         RETENTION_PATTERNS: 2
         PYTHONUNBUFFERED: 1
       run: |
+        if [ -n "$MESH_GRAPH_DESC" ]; then
+          export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+        fi
         # Run all loops even after a failure, then fail the step if
         # anything failed. Every loop writes to its own output directory.
         rc=0
@@ -350,6 +362,9 @@ runs:
         # The test reads decimal values only. 4278026240 is 0xFEFD8000.
         ETH_TEST_END_ADDR: 4278026240
       run: |
+        if [ -n "$MESH_GRAPH_DESC" ]; then
+          export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+        fi
         rc=0
         for run in $(seq 1 "$ETH_TEST_RUNS"); do
           python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
@@ -369,6 +384,9 @@ runs:
       env:
         TT_METAL_SLOW_DISPATCH_MODE: 1
       run: |
+        if [ -n "$MESH_GRAPH_DESC" ]; then
+          export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+        fi
         rc=0
         for run in $(seq 1 "$ETH_TEST_RUNS"); do
           python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \

@@ -66,6 +66,7 @@
       "release-validation-label": "lb-rc-validate",
       "release-validation-bundle": "combined-fwbundle-testkey",
       "eth-test-expected-links": "8",
+      "mesh-graph-desc": "tt_metal/fabric/mesh_graph_descriptors/p150_x8_mesh_graph_descriptor.textproto",
       "num-devices": "8",
       "kmd_build": "2.11.0"
     },
