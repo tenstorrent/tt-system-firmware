@@ -226,6 +226,12 @@ jobs:
       # Path of a single-chip mesh graph descriptor, relative to HOME. Needed
       # when every test process sees only one device (--single-visible-device).
       SINGLE_CHIP_MESH_GRAPH_DESC: ${{ matrix.config.single-chip-mesh-graph-desc || '' }}
+      # Path of a mesh graph descriptor for the whole board, relative to HOME.
+      # Needed when tt-metal cannot generate one itself: on a loudbox with two
+      # cables between some card pairs, auto-discovery asks for 4 channels on
+      # every link and then finds no mapping. Used by the tests that open all
+      # devices in one process.
+      MESH_GRAPH_DESC: ${{ matrix.config.mesh-graph-desc || '' }}
       ETH_TEST_EXPECTED_LINKS: ${{ matrix.config.eth-test-expected-links || '0' }}
       # Times each ethernet test executes
       ETH_TEST_RUNS: 10
@@ -323,6 +329,18 @@ jobs:
         timeout-minutes: 5
         run: |
           rm -f $HOME/fw_pack-*.fwbundle
+
+      - name: Make the mesh graph descriptor strict
+        if: ${{ matrix.config.mesh-graph-desc }}
+        timeout-minutes: 5
+        run: |
+          # The tt-metal descriptor can have a relaxed policy: a card pair with
+          # fewer links than the descriptor asks for gives a warning only. With
+          # a strict policy tt-metal refuses to start, so a lost link fails
+          # every test that opens the board. The grep fails the step if the
+          # descriptor did not change.
+          sed -i 's/policy: RELAXED/policy: STRICT/' "$HOME/$MESH_GRAPH_DESC"
+          grep 'policy: STRICT' "$HOME/$MESH_GRAPH_DESC"
 
       # One step for each iteration. GitHub Actions has no loop, so the steps
       # are written out up to the largest count that generate-matrix accepts.
