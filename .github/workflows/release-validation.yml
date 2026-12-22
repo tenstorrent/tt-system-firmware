@@ -251,6 +251,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: |
             .github/actions/validation-iteration
+            .github/actions/link-check
             scripts/ci/build-and-load-kmd.sh
             scripts/ci/run-metal-test-multi-device.sh
             scripts/ci/hide-build-logs.sh
@@ -346,12 +347,13 @@ jobs:
       # are written out up to the largest count that generate-matrix accepts.
       # An iteration runs only if the flash succeeded, and also after an
       # earlier iteration failed. The limits of the long steps in the action
-      # add up to 865 minutes, and each of those steps can take 2 minutes
-      # more to stop. The 960-minute limit of each call leaves time for the
-      # uploads and the reset at the end of the action.
+      # add up to 935 minutes: 865 minutes for the 10 tests and 70 minutes
+      # for the 7 link checks of 10 minutes each. Each of those 17 steps can
+      # take 2 minutes more to stop. The 1050-minute limit of each call
+      # leaves time for the uploads and the reset at the end of the action.
       - name: Iteration 1
         if: ${{ !cancelled() && steps.flash.outcome == 'success' }}
-        timeout-minutes: 960
+        timeout-minutes: 1050
         uses: ./tt-system-firmware/.github/actions/validation-iteration
         with:
           board: ${{ matrix.config.board }}
@@ -359,7 +361,7 @@ jobs:
 
       - name: Iteration 2
         if: ${{ !cancelled() && steps.flash.outcome == 'success' && fromJson(needs.generate-matrix.outputs.iterations) >= 2 }}
-        timeout-minutes: 960
+        timeout-minutes: 1050
         uses: ./tt-system-firmware/.github/actions/validation-iteration
         with:
           board: ${{ matrix.config.board }}
@@ -367,7 +369,7 @@ jobs:
 
       - name: Iteration 3
         if: ${{ !cancelled() && steps.flash.outcome == 'success' && fromJson(needs.generate-matrix.outputs.iterations) >= 3 }}
-        timeout-minutes: 960
+        timeout-minutes: 1050
         uses: ./tt-system-firmware/.github/actions/validation-iteration
         with:
           board: ${{ matrix.config.board }}
@@ -375,7 +377,7 @@ jobs:
 
       - name: Iteration 4
         if: ${{ !cancelled() && steps.flash.outcome == 'success' && fromJson(needs.generate-matrix.outputs.iterations) >= 4 }}
-        timeout-minutes: 960
+        timeout-minutes: 1050
         uses: ./tt-system-firmware/.github/actions/validation-iteration
         with:
           board: ${{ matrix.config.board }}
@@ -383,7 +385,7 @@ jobs:
 
       - name: Iteration 5
         if: ${{ !cancelled() && steps.flash.outcome == 'success' && fromJson(needs.generate-matrix.outputs.iterations) >= 5 }}
-        timeout-minutes: 960
+        timeout-minutes: 1050
         uses: ./tt-system-firmware/.github/actions/validation-iteration
         with:
           board: ${{ matrix.config.board }}

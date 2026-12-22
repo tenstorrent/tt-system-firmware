@@ -1,0 +1,44 @@
+name: Ethernet link check
+description: >
+  Run the LinkUp test of the tt-metal Ethernet deployment tests. The test
+  fails unless every device has the expected number of active Ethernet links,
+  then sends data over every link in both directions.
+
+  The calling job must run in the tt-metal container with HOME set to the
+  tt-metal directory. If the job sets MESH_GRAPH_DESC, tt-metal reads that
+  mesh graph descriptor (a path relative to HOME) instead of generating one.
+
+inputs:
+  expected-links:
+    description: >
+      Active Ethernet links that every device must have. With 0 the check
+      does not run.
+    required: true
+  log-file:
+    description: Path of the gtest log file that the test writes.
+    required: true
+  output-file:
+    description: Path of the JSON result file that the test writes.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Run LinkUp
+      if: ${{ inputs.expected-links != '0' }}
+      # The limit is 10 minutes. The limit of an iteration in
+      # release-validation.yml counts 7 of these checks, so change both
+      # together.
+      shell: timeout --kill-after=2m 10m bash --noprofile --norc -eo pipefail {0}
+      working-directory: ${{ env.HOME }}
+      env:
+        ETH_TEST_EXPECTED_LINKS: ${{ inputs.expected-links }}
+        LOG_FILE: ${{ inputs.log-file }}
+        OUTPUT_FILE: ${{ inputs.output-file }}
+      run: |
+        if [ -n "$MESH_GRAPH_DESC" ]; then
+          export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+        fi
+        mkdir -p "$(dirname "$LOG_FILE")" "$(dirname "$OUTPUT_FILE")"
+        python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
+          -t LinkUp -q -f "$LOG_FILE" -o "$OUTPUT_FILE"
