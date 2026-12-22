@@ -559,6 +559,17 @@ static struct NocTranslation ComputeNocTranslation(unsigned int pcie_instance,
 	ApplyLogicalCoords(&noc0, 1, 1, 7, 1, 20, 25, 31, 25);
 	ApplyLogicalCoords(&noc0, 10, 1, 16, 1, 20, 25, 31, 25);
 
+	/* Enabled ETH tiles in skip_eth have no slot in X 20-31, and their default (x, 1) only
+	 * works on NOC 0. Use row 25 with whichever Tensix X (1-16) translates to the tile.
+	 */
+	for (unsigned int i = 0; i < ARRAY_SIZE(kTensixEthNoc0X); i++) {
+		if (IS_BIT_SET(skip_eth, i) && IS_BIT_SET(tile_enable.eth_enabled, i)) {
+			uint8_t x = kTensixEthNoc0X[i];
+
+			ApplyLogicalCoords(&noc0, x, 1, x, 1, 1, 25, 16, 25);
+		}
+	}
+
 	/* L2CPU
 	 * 8-26,27,28,29 => 8-3,9,5,7
 	 * This puts l2cpu_ss_inst[i]-P1 in order by i.
