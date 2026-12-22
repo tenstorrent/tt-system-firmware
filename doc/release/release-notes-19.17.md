@@ -9,6 +9,8 @@ This is a patch release on top of v19.17.2. It includes the following updates fo
   and every ETH port that is not fused bad stays enabled.
   - The ETH SerDes mux still selects ETH 4/6 and ETH 7/9 at boot, the same ports as before.
   - The flag can be overridden per board through `CCFGOVR`.
+- Fixing the NOC logical coordinates of ETH5 and ETH8 when they are enabled but have no slot in the translated
+  ETH row. They now use row 25 with a Tensix column that translates to the tile, which works on both NOCs.
 
 No other boards are affected: the flag is false in every other board table, which keeps the existing behaviour.
 
