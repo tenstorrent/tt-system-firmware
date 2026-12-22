@@ -81,6 +81,9 @@ jobs:
     env:
       ARCH_NAME: ${{ matrix.config.arch-name }}
       HOME: /home/user/tt-metal
+      # Path of a mesh graph descriptor for the whole board, relative to HOME.
+      # See release-validation.yml. Empty for boards that do not need one.
+      MESH_GRAPH_DESC: ${{ matrix.config.mesh-graph-desc || '' }}
     defaults:
       run:
         shell: bash
@@ -149,6 +152,23 @@ jobs:
               dockerfile/upstream_test_images/run_upstream_tests_vanilla.sh
           fi
 
+          if [ "${{ matrix.config.board }}" == "loudbox" ]; then
+            # A loudbox cabled as the 16-cable 2x4 torus has two cables (4 links)
+            # between the column card pairs. test_system_health expects exactly
+            # 2 links between card pairs on an 8-card P150 system. With
+            # --min-connections 2 it accepts 2 or more.
+            sed -i 's#/tt_fabric/test_system_health; then#/tt_fabric/test_system_health --min-connections 2; then#' \
+              dockerfile/upstream_test_images/run_upstream_tests_vanilla.sh
+          fi
+
+          if [ -n "$MESH_GRAPH_DESC" ]; then
+            # Make the mesh graph descriptor strict, as release-validation.yml
+            # does: tt-metal then refuses to start when a card pair has fewer
+            # links than the descriptor asks for.
+            sed -i 's/policy: RELAXED/policy: STRICT/' "$HOME/$MESH_GRAPH_DESC"
+            grep 'policy: STRICT' "$HOME/$MESH_GRAPH_DESC"
+          fi
+
           # Patch tests to remove determinism checks, which are only reliable
           # on metal CI fleets
           sed -i 's/--determinism-check-interval 1/--determinism-check-interval 0/g' \
@@ -167,6 +187,9 @@ jobs:
           chmod +x /tmp/network-keepalive
           /tmp/network-keepalive &
           echo "Network keepalive started."
+          if [ -n "$MESH_GRAPH_DESC" ]; then
+            export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+          fi
           dockerfile/upstream_test_images/run_upstream_tests_vanilla.sh ${{ matrix.config.metal-target }} 2>&1 | tee /tmp/container_test_output.log
 
       - name: Upload Test Output
@@ -206,6 +229,9 @@ jobs:
     env:
       ARCH_NAME: ${{ matrix.config.arch-name }}
       HOME: /home/user/tt-metal
+      # Path of a mesh graph descriptor for the whole board, relative to HOME.
+      # See release-validation.yml. Empty for boards that do not need one.
+      MESH_GRAPH_DESC: ${{ matrix.config.mesh-graph-desc || '' }}
     defaults:
       run:
         shell: bash
@@ -253,12 +279,24 @@ jobs:
           echo "Network keepalive started."
           mkdir -p /tmp/deploy-logs
 
+      - name: Make the mesh graph descriptor strict
+        if: ${{ matrix.config.mesh-graph-desc }}
+        run: |
+          # See release-validation.yml. With a strict policy tt-metal refuses
+          # to start when a card pair has fewer links than the descriptor
+          # asks for.
+          sed -i 's/policy: RELAXED/policy: STRICT/' "$HOME/$MESH_GRAPH_DESC"
+          grep 'policy: STRICT' "$HOME/$MESH_GRAPH_DESC"
+
       - name: Ethernet tests
         if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && matrix.config.metal-deploy-run-eth }}
         timeout-minutes: 120
         env:
           ETH_TEST_EXPECTED_LINKS: ${{ matrix.config.eth-test-expected-links || '0'}}
         run: |
+          if [ -n "$MESH_GRAPH_DESC" ]; then
+            export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+          fi
           python tests/tt_metal/tt_metal/deployment/eth/test_runner.py \
             -f /tmp/deploy-logs/eth.log -o /tmp/deploy-logs/eth.json
 
@@ -268,6 +306,9 @@ jobs:
         env:
           DRAM_TEST_FAST: 1
         run: |
+          if [ -n "$MESH_GRAPH_DESC" ]; then
+            export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+          fi
           python tests/tt_metal/tt_metal/deployment/dram/test_runner.py \
             -l /tmp/deploy-logs/dram.log -o /tmp/deploy-logs/dram.json
 
@@ -275,6 +316,9 @@ jobs:
         if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
         timeout-minutes: 30
         run: |
+          if [ -n "$MESH_GRAPH_DESC" ]; then
+            export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+          fi
           ./build/tools/mem_bench --device-id=0 \
             --benchmark_filter='Device Reading Host/size:1073741824/page_size:32768/readers:1/writers:0/host_copy:0/iterations:5/manual_time' \
             2>&1 | tee /tmp/deploy-logs/pcie-read.log
@@ -283,6 +327,9 @@ jobs:
         if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
         timeout-minutes: 30
         run: |
+          if [ -n "$MESH_GRAPH_DESC" ]; then
+            export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
+          fi
           ./build/tools/mem_bench --device-id=0 \
             --benchmark_filter='Device Writing Host/size:1073741824/page_size:32768/readers:0/writers:1/host_copy:0/iterations:5/manual_time' \
             2>&1 | tee /tmp/deploy-logs/pcie-write.log
