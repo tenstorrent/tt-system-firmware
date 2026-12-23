@@ -370,6 +370,11 @@ class TTBootStrapRunner(ZephyrBinaryRunner):
             )
             session.open()
             target = session.board.target
+            # Reset the DMC first so the flash algorithm starts from
+            # a known state. Without this, the first sector erase
+            # intermittently hangs until pyocd times out.
+            self.logger.debug("Resetting DMC before programming")
+            target.reset_and_halt()
             # Program the flash with the provided data
             with tempfile.TemporaryDirectory() as dir_name:
                 temp_file_name = Path(dir_name) / "flash_data.hex"
