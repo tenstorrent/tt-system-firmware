@@ -73,7 +73,7 @@ BUILD_ASSERT(D2D_MEMORY_BASE == TT_D2D_SRAM_OFFSET,
 /* Anything at or past the configuration block would be overwritten by it. */
 #define TT_D2D_IMAGE_MAX TT_D2D_CFG_OFFSET
 
-#define TT_D2D_PROGRESS_CODE_OFFSET ((uint32_t)(DMEM_PROGRESS_CODE_REG - D2D_MEMORY_BASE))
+#define TT_D2D_PROGRESS_CODE_OFFSET ((uint32_t)(TEST_PROGRESS_CODE_REG - D2D_MEMORY_BASE))
 
 #define TT_D2D_SRAM_USED_END (TT_D2D_PROGRESS_CODE_OFFSET + sizeof(uint32_t))
 
@@ -311,10 +311,12 @@ static void tt_d2d_write_config(const struct device *dev)
 	tt_d2d_cfg_write(config, DISABLE_SIDEBAND, config->disable_sideband ? 1U : 0U);
 
 	/*
-	 * LL_TRAINING_COMPLETE is transient; with the diag loop on, the firmware
-	 * parks at DIAG_CMD_WAITING_FOR_COMMAND, which tt_d2d_wait_link() can poll.
+	 * Nothing here sends the firmware diag commands, so leave its command
+	 * loop off: after training the core then parks in WFI instead of
+	 * spinning on its mailbox. LL_DISABLE_VIRTUAL_WIRES stays as the
+	 * progress code for tt_d2d_wait_link() to see.
 	 */
-	tt_d2d_cfg_write(config, DIAG_COMMAND_LOOP_ENABLE, 1U);
+	tt_d2d_cfg_write(config, DIAG_COMMAND_LOOP_ENABLE, 0U);
 
 	/*
 	 * Magic last, and in its own register rather than the parameter table:
@@ -435,7 +437,12 @@ int tt_d2d_wait_link(const struct device *dev, k_timeout_t timeout)
 	do {
 		code = tt_d2d_progress_code(dev);
 
-		if (code == LL_TRAINING_COMPLETE || code == DIAG_CMD_WAITING_FOR_COMMAND) {
+		/*
+		 * The firmware reports LL_DISABLE_VIRTUAL_WIRES once the link
+		 * layer is running, and moves on to DIAG_CMD_WAITING_FOR_COMMAND
+		 * if the diag loop is on.
+		 */
+		if (code == LL_DISABLE_VIRTUAL_WIRES || code == DIAG_CMD_WAITING_FOR_COMMAND) {
 			LOG_DBG("%s: link trained", dev->name);
 			return 0;
 		}
