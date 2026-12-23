@@ -14,6 +14,12 @@ name: Release-Validation
 # board uses combined-fwbundle unless it sets "release-validation-bundle" in
 # ci_boards.json. The test-key bundle is the same source built with the test
 # key. It is a workflow artifact only, never a release asset.
+#
+# Every iteration records chip telemetry (power, clocks, temperatures) with
+# scripts/read_telemetry.py, and the BMC power sensors on a galaxy with
+# scripts/poll_ipmi_power.py, into the telemetry directory of its output
+# artifact. The Power CI Dashboard imports it. A telemetry failure never
+# fails the validation.
 on:
   workflow_run:
     workflows:
@@ -28,6 +34,10 @@ on:
         default: 5
       tag:
         description: "Release tag to test, for example v1.2.3-rc1. Empty uses the latest release."
+        type: string
+        default: ""
+      boards:
+        description: "Boards to test, comma separated, for example quietbox2,loudbox. Empty tests every board."
         type: string
         default: ""
 
@@ -134,13 +144,16 @@ jobs:
       matrix: ${{ steps.gen-matrix.outputs.matrix }}
       iterations: ${{ steps.gen-matrix.outputs.iterations }}
     steps:
+      # No ref: github.sha is the head of the default branch for a
+      # workflow_run event and the chosen ref for a manual run, so a manual
+      # run tests the copy of this workflow on its ref.
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
       - id: gen-matrix
         env:
           # Listing self-hosted runners needs a token with runner read access.
           GH_TOKEN: ${{ secrets.RUNNER_READ_TOKEN }}
+          # Only a manual run can restrict the boards.
+          BOARDS: ${{ github.event_name == 'workflow_dispatch' && inputs.boards || '' }}
           # Times to run the full test list on each board. Only a manual run
           # sets the input. Every other event runs 5. validate-board has one
           # step for each iteration, up to MAX_ITERATIONS. format() makes the
@@ -156,6 +169,16 @@ jobs:
           fi
 
           all=$(jq -c '[.[][] | select(has("release-validation-label"))]' .github/ci_boards.json)
+          if [ -n "$BOARDS" ]; then
+            all=$(jq -c --arg b "$BOARDS" '
+              ($b | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $want
+              | [.[] | select(.board | IN($want[]))]
+            ' <<< "$all")
+            if [ "$(jq 'length' <<< "$all")" -eq 0 ]; then
+              echo "::error::No board with a release-validation-label matches boards='$BOARDS'."
+              exit 1
+            fi
+          fi
 
           if [ -z "$GH_TOKEN" ]; then
             echo "::warning::RUNNER_READ_TOKEN is not set, cannot check runner availability. Using every board."
@@ -231,6 +254,11 @@ jobs:
       ETH_TEST_RUNS: 10
       # Times the PCIe test (reset, link check, read, write) executes
       PCIE_TEST_LOOPS: 10
+      # Written into the telemetry capture, so the Power CI Dashboard can
+      # name the session. The tag is empty for a manual run without one; the
+      # run id of release.yml then identifies the bundle.
+      RELEASE_TAG: ${{ github.event.workflow_run.head_branch || inputs.tag }}
+      BUNDLE_RUN_ID: ${{ needs.find-bundle.outputs.run-id }}
     defaults:
       run:
         shell: bash
@@ -242,14 +270,17 @@ jobs:
         timeout-minutes: 10
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          # No ref, see generate-matrix.
           sparse-checkout: |
             .github/actions/validation-iteration
             scripts/ci/build-and-load-kmd.sh
             scripts/ci/run-metal-test-multi-device.sh
             scripts/ci/hide-build-logs.sh
             scripts/ci/check_lspci.py
+            scripts/ci/telemetry
             scripts/pcie_utils.py
+            scripts/read_telemetry.py
+            scripts/poll_ipmi_power.py
           sparse-checkout-cone-mode: false
           path: tt-system-firmware
 
@@ -285,6 +316,16 @@ jobs:
           python -m venv .env
           source .env/bin/activate
           pip install tt-flash==3.10.0
+
+      - name: Set up telemetry venv
+        # The telemetry reader needs pyluwen 0.9 or later and tt-flash 3.10.0
+        # pins pyluwen 0.8, so the reader has its own venv. If this fails the
+        # iterations run without chip telemetry.
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          python -m venv .env-telemetry
+          .env-telemetry/bin/pip install "pyluwen>=0.9"
 
       - name: Download the firmware bundle
         timeout-minutes: 15
@@ -385,8 +426,8 @@ jobs:
           # Kill anything still holding /dev/tenstorrent, then reset. If the
           # reset fails the job fails, so a sick board is noticed here instead
           # of in whatever runs next.
-          pkill -TERM -f 'mem_bench|test_runner.py|pytest' || true
+          pkill -TERM -f 'mem_bench|test_runner.py|pytest|read_telemetry.py|poll_ipmi_power.py' || true
           sleep 5
-          pkill -KILL -f 'mem_bench|test_runner.py|pytest' || true
+          pkill -KILL -f 'mem_bench|test_runner.py|pytest|read_telemetry.py|poll_ipmi_power.py' || true
           source .env/bin/activate || true
           tt-smi -r
