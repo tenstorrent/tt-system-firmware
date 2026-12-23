@@ -12,7 +12,6 @@
 #include "status_reg.h"
 #include "timer.h"
 
-#include <math.h>  /* for ldexp */
 #include <float.h> /* for FLT_MAX */
 #include <stdint.h>
 
@@ -75,33 +74,10 @@ LOG_MODULE_REGISTER(regulator);
 static uint8_t vout_cmd_source = VoutCommand;
 static const struct device *const fwtable_dev = DEVICE_DT_GET(DT_NODELABEL(fwtable));
 
-static float ConvertLinear11ToFloat(uint16_t value)
-{
-	int16_t exponent = (value >> 11) & 0x1f;
-	uint16_t mantissa = value & 0x7ff;
-
-	if (exponent >> 4 == 1) { /* sign extension if negative */
-		exponent |= ~0x1F;
-	}
-
-	return ldexp(mantissa, exponent);
-}
-
 /* GDDR IO regulators report READ_IOUT as a direct 14-bit value, 62.5 mA/LSB. */
 static float ConvertGddrIoCurrentToFloat(uint16_t value)
 {
 	return (value & READ_IOUT_DIRECT_MASK) * GDDRIO_IOUT_LSB_A;
-}
-
-/* The function returns the core current in A. */
-float GetVcoreCurrent(void)
-{
-	I2CInit(I2CMst, P0V8_VCORE_ADDR, I2CFastMode, PMBUS_MST_ID);
-	uint16_t iout;
-
-	I2CReadBytes(PMBUS_MST_ID, READ_IOUT, PMBUS_CMD_BYTE_SIZE, (uint8_t *)&iout,
-		     READ_IOUT_DATA_BYTE_SIZE, PMBUS_FLIP_BYTES);
-	return ConvertLinear11ToFloat(iout);
 }
 
 /* The function returns the GDDR west IO rail current in A. */
@@ -136,17 +112,6 @@ float GetGddrWestIoPower(void)
 float GetGddrEastIoPower(void)
 {
 	return GetGddrEastIoCurrent() * GDDR_IO_RAIL_VOLTAGE;
-}
-
-/* The function returns the core power in W. */
-float GetVcorePower(void)
-{
-	I2CInit(I2CMst, P0V8_VCORE_ADDR, I2CFastMode, PMBUS_MST_ID);
-	uint16_t pout;
-
-	I2CReadBytes(PMBUS_MST_ID, READ_POUT, PMBUS_CMD_BYTE_SIZE, (uint8_t *)&pout,
-		     READ_POUT_DATA_BYTE_SIZE, PMBUS_FLIP_BYTES);
-	return ConvertLinear11ToFloat(pout);
 }
 
 static void set_max20730(uint32_t slave_addr, uint32_t voltage_in_mv, float rfb1, float rfb2)

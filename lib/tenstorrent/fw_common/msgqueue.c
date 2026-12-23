@@ -86,20 +86,6 @@ static void *message_handlers[CONFIG_TT_MSGQUEUE_NUM_MSG_CODES];
 
 __attribute__((used)) static uint32_t message_queue_info[4];
 
-static inline void *mask_voidp(void *x, uintptr_t mask)
-{
-	uintptr_t y = (uintptr_t)x | mask;
-
-	return (void *)y;
-}
-
-static inline void *unmask_voidp(void *x, uintptr_t mask)
-{
-	uintptr_t y = (uintptr_t)x & ~mask;
-
-	return (void *)y;
-}
-
 static union request *request_entry(struct message_queue *queue, uint32_t ptr)
 {
 	return &queue->request_queue[ptr % MSG_QUEUE_SIZE];
