@@ -4,7 +4,7 @@
 the DMC SWD header. It programs both the DMC internal flash (MCUboot and DMFW)
 and the ASIC SPI boot filesystem.
 
-It wraps `recover-blackhole.py` and the v19.17.2 recovery bundle (DMFW 0.33.2)
+It wraps `recover-blackhole.py` and the v19.17.3 recovery bundle (DMFW 0.33.3)
 in a single x86_64 Linux executable. The test station needs no network, Python
 or CMSIS pack install. The executable runs on Ubuntu 20.04 (glibc 2.31) and
 newer.
@@ -15,6 +15,7 @@ On top of `recover-blackhole.py` it adds:
 - a readback and verify of both flashes after programming
 - a PCIe check that rescans a card which is present but not responding
 - a hard timeout on every step that talks to the board, and distinct exit codes
+- a downgrade to the original Orion SLT firmware, and a restore from a backup
 
 ## Build
 
@@ -28,8 +29,24 @@ works, with Python 3.10 or newer, but the executable then needs at least the
 build host's glibc.
 
 `fetch-inputs.sh` takes the recovery scripts from this repository at the
-v19.17.2 tag, not from the working tree, so that they match the bundle. It
+v19.17.3 tag, not from the working tree, so that they match the bundle. It
 checks the SHA-256 of the files it downloads.
+
+`--downgrade` only works in a build that includes the old firmware. It is
+attached to the
+[Orion-SLT 2 Bring-Up](https://tenstorrent.atlassian.net/wiki/spaces/SP/pages/1703870606/Orion-SLT+2+Bring-Up)
+page, which needs a login. To download it, create an
+[API token](https://id.atlassian.com/manage-profile/security/api-tokens)
+(without scopes) and run this before building:
+
+```bash
+export ATLASSIAN_EMAIL=<you>@tenstorrent.com
+read -rs ATLASSIAN_API_TOKEN && export ATLASSIAN_API_TOKEN   # paste the token
+./fetch-inputs.sh --with-downgrade
+```
+
+Or download `spi_ffs_eeprom.bin` and `bmfw_orion_slt1.bin` from the page by hand
+and run `./fetch-inputs.sh --downgrade-from <dir>`.
 
 Two version limits in `requirements.txt` matter:
 
@@ -42,10 +59,11 @@ Two version limits in `requirements.txt` matter:
 ## Run
 
 > [!WARNING]
-> This erases the whole SPI flash and the DMC flash. The backup only covers the
-> DMC flash and the SPI boot filesystem region (0x0-0x31e000), not the rest of
-> the SPI flash. It also removes and rescans every Tenstorrent PCIe device on
-> the host, so do not run it while another card is in use.
+> A normal update erases the whole SPI flash and the DMC flash. The backup only
+> covers the DMC flash, the SPI boot filesystem region (0x0-0x31e000) and any
+> boot filesystem entry stored outside that region, not the rest of the SPI
+> flash. The tool also removes and rescans every Tenstorrent PCIe device on the
+> host, so do not run it while another card is in use.
 
 ```bash
 sudo ./dist/orion-slt-dmc-recover                 # board id 0x37100000000
@@ -66,7 +84,7 @@ takes about 5 minutes. The log, `backup/` and `readback/` are written to
 | 4 | more than one ST-Link, pass `--adapter-id` | unchanged |
 | 5 | not run as root | unchanged |
 | 6 | failed before the erase | unchanged |
-| 7 | erased but not programmed | blank, run again |
+| 7 | erased but not fully programmed | will not boot, run again |
 | 8 | readback does not match the image | unknown, run again once |
 | 9 | a step timed out | see the log |
 | 10 | programmed, but the readback failed | unverified, run again |
@@ -74,6 +92,36 @@ takes about 5 minutes. The log, `backup/` and `readback/` are written to
 `recover-blackhole.py` may print `Card did not recover successfully, try a
 reboot?` during a good run. The tool carries on to verify the flash and then
 rescans the card.
+
+## Downgrade and restore
+
+> [!WARNING]
+> Neither has been tried on hardware yet, only against a simulated flash.
+
+```bash
+sudo ./dist/orion-slt-dmc-recover --downgrade           # old firmware (BMFW 0.3.1)
+sudo ./dist/orion-slt-dmc-recover --restore <out-dir>   # backup from an earlier run
+```
+
+Both back up the board first, and accept `--dry-run` to stop before the erase.
+They only erase the sectors they write, not the whole chip, and compare the
+readback with the image before the board boots. The image is saved in `image/`
+in the output folder. If a write is interrupted (exit code 7, 8, 9 or 10),
+finish it with `--restore <out-dir>/image`.
+
+`--downgrade` keeps the board's own read-only table, which holds its board id.
+The old firmware expects the table at 0xfff000, outside `spi_ffs_eeprom.bin`, so
+the tool copies it there. Pass `--pcb-id` or `--board-id` to write a new table
+instead. This is required with `--skip-backup`, or if the board has no valid
+table. The PCIe check is skipped; power-cycle the station and check with
+`lspci -d 1e52:`.
+
+`--restore` writes back the backed up regions, including the read-only table. It
+refuses a backup that is damaged, blank or not from an Orion SLT, and one from a
+different board unless you pass `--allow-id-change`. Backups made by version
+0.1.x also work, but they do not include the read-only table of a board that was
+running the old firmware. For those, the table on the board is used, or the one
+from `--pcb-id` or `--board-id`.
 
 ## Verify
 
@@ -92,4 +140,11 @@ hardware, using images generated from the recovery bundle:
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -c requirements.lock.txt
 .venv/bin/python test_verify.py             # generated images only
 .venv/bin/python test_verify.py <out-dir>   # also test a real run's readback
+```
+
+`test_write_image.py` covers `--downgrade` and `--restore` against a simulated
+flash. It needs the old firmware in `vendor/` and takes about 5 minutes:
+
+```bash
+.venv/bin/python test_write_image.py
 ```

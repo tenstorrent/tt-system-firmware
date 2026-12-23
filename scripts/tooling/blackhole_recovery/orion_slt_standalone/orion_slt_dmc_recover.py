@@ -8,7 +8,7 @@ Orion SLT board, driven over SWD through an ST-Link.
 This is a thin wrapper around the unmodified upstream recovery tool
 (tt-system-firmware scripts/tooling/blackhole_recovery/recover-blackhole.py,
 vendored under vendor/tt-system-firmware) plus the matching recovery bundle
-(fw-pack-v19.17.2-recovery, orion_slt entry only) and the STM32G0 CMSIS pack.
+(fw-pack-v19.17.3-recovery, orion_slt entry only) and the STM32G0 CMSIS pack.
 
 What it does, in order:
   1. Finds exactly one ST-Link (or uses --adapter-id).
@@ -20,6 +20,10 @@ What it does, in order:
      + "DMFW VERSION x.y.z" string), the boot-fs descriptor table, the
      boardcfg board id, and byte-compares against the programmed image.
   5. Optionally checks that the card re-enumerates on PCIe (non-fatal).
+
+--downgrade and --restore replace step 3: they write a complete image (the
+bundled old firmware, or an earlier backup) and compare the readback before the
+board is allowed to boot. See "Downgrade and restore" in README.md.
 
 Every on-target step runs in a child process with a hard timeout, so a hung
 probe or flash loader cannot wedge the station forever.
@@ -34,7 +38,9 @@ import os  # noqa: E402
 os.environ["PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION"] = "python"
 
 import argparse  # noqa: E402
+import dataclasses  # noqa: E402
 import datetime  # noqa: E402
+import hashlib  # noqa: E402
 import importlib.util  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
@@ -50,22 +56,41 @@ import time  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 TOOL_NAME = "orion-slt-dmc-recover"
-TOOL_VERSION = "0.1.1"
+TOOL_VERSION = "0.2.0"
 BOARD = "orion_slt"
 PROTOBUF_BOARD = "ORION_SLT"
 UPI = 0x37
+GENERIC_BOARD_ID = (UPI << 36) | (1 << 32)  # what an update without --pcb-id writes
 PYOCD_TARGET = "STM32G0B1CEUx"
 
 # DMC = STM32G0B1CE: 512 KiB internal flash. MCUboot at the base, DMFW slot
-# at +0x10000 (verified against the v19.17.2 recovery hex; re-validated at
+# at +0x10000 (verified against the v19.17.3 recovery hex; re-validated at
 # runtime against the bundled hex, see expected_summary()).
 DMC_FLASH_BASE = 0x08000000
 DMC_FLASH_SIZE = 0x80000
 DMC_DMFW_SLOT = 0x08010000
+DMC_SECTOR = 0x800
 MCUBOOT_MAGIC = 0x96F3B83D
 MCUBOOT_TRAILER_MAGIC = bytes.fromhex("77c295f360d2ef7f3552500f2cb67980")
 SPI_SECTOR = 0x1000
+SPI_FLASH_SIZE = 0x4000000
 DMFW_VERSION_RE = re.compile(rb"DMFW VERSION (\d+\.\d+\.\d+)")
+
+# Boot fs descriptor table: 32-byte entries from 0x0, up to the failover
+# descriptor at a fixed offset.
+FD_SIZE = 32
+FD_TABLE_END = 0x4000
+BOARDCFG_MAX = 0x100
+MAX_EXTRA_BACKUP = 0x800000
+
+# Layout of backup/, readback/ and image/ in the output folder
+DMC_BIN = "dmc_flash_0x08000000.bin"
+SPI_BIN = "spi_bootfs_0x0.bin"
+MANIFEST = "manifest.json"
+
+# Old firmware for --downgrade, bundled by fetch-inputs.sh
+DOWNGRADE_DMC = "bmfw_orion_slt1.bin"
+DOWNGRADE_SPI = "spi_ffs_eeprom.bin"
 
 # Exit codes (also in README.md)
 EXIT_OK = 0
@@ -86,7 +111,7 @@ EXIT_HELP = {
     EXIT_MULTIPLE_PROBES: "more than one ST-Link found; pass --adapter-id",
     EXIT_NOT_ROOT: "must run as root (USB + PCIe rescan)",
     EXIT_PREFLASH_FAILED: "failed before touching flash (SWD/backup/prep) - board unchanged",
-    EXIT_ERASED_NOT_PROGRAMMED: "flash erased but not programmed - board is blank, RE-RUN",
+    EXIT_ERASED_NOT_PROGRAMMED: "flash erased but not (fully) programmed - board will not boot, RE-RUN",
     EXIT_VERIFY_MISMATCH: "programmed, but readback verification failed",
     EXIT_TIMEOUT: "a stage timed out (see log for whether flash was touched)",
     EXIT_VERIFY_READBACK_FAILED: "programmed, but post-flash readback failed",
@@ -103,6 +128,7 @@ STAGE_VERIFY_READBACK_FAILED = 31
 TIMEOUTS = {
     "backup": 1200,  # SPI readback through the FLM is slow over SWD
     "recover": 900,  # erase+program is ~80 s; includes PCIe wait + retries
+    "write": 1800,  # --downgrade/--restore: sector erase, program and readback
     "verify": 1200,
     "pcie": 120,
 }
@@ -336,6 +362,270 @@ def normalize_first_boot(exp, dmc: bytes, spi: bytes):
             out[addr] = 0xFF
             notes.append(f"SMC image trailer {name} set ({addr:#x})")
     return bytes(out), notes
+
+
+# ----------------------------------------------------------------------------
+# Complete flash images (backup, downgrade, restore)
+# ----------------------------------------------------------------------------
+@dataclasses.dataclass
+class FlashImage:
+    """The DMC flash plus one or more SPI regions, {address: bytes}. SPI region
+    0 holds the descriptor table; others hold entries stored outside it."""
+
+    dmc: bytes
+    spi: dict
+
+    def regions(self):
+        """[(name, address, data)], DMC last."""
+        out = [("spi", addr, data) for addr, data in sorted(self.spi.items())]
+        return out + [("dmc", DMC_FLASH_BASE, self.dmc)]
+
+    def read_spi(self, addr, size):
+        for base, data in self.spi.items():
+            if base <= addr and addr + size <= base + len(data):
+                return data[addr - base : addr - base + size]
+        return None
+
+
+def word_sum(data: bytes) -> int:
+    """Boot fs checksum: 32-bit sum of little-endian words."""
+    if len(data) % 4:
+        raise ValueError("checksummed data is not a multiple of 4 bytes")
+    return sum(struct.unpack(f"<{len(data) // 4}I", data)) & 0xFFFFFFFF
+
+
+def boot_fs_descriptors(spi: bytes):
+    """[{off, tag, addr, size}]. Unlike BootFs.from_binary() this accepts older
+    layouts and entries whose data changed after programming."""
+    out = []
+    for off in range(0, FD_TABLE_END, FD_SIZE):
+        raw = spi[off : off + FD_SIZE]
+        if len(raw) < FD_SIZE:
+            break
+        addr, _copy, flags = struct.unpack_from("<III", raw)
+        if flags & (1 << 24):  # invalid bit, also set in erased flash
+            break
+        if word_sum(raw[:28]) != struct.unpack_from("<I", raw, 28)[0]:
+            raise ValueError(f"bad boot fs descriptor checksum at {off:#x}")
+        tag = raw[20:28].rstrip(b"\0").decode("ascii", "replace")
+        out.append({"off": off, "tag": tag, "addr": addr, "size": flags & 0xFFFFFF})
+    return out
+
+
+def extra_extents(spi: bytes):
+    """Sector-aligned (start, end) ranges of boot fs entries that lie outside
+    spi. The old firmware keeps the read-only table (boardcfg) at 0xfff000."""
+    ranges = []
+    for d in boot_fs_descriptors(spi):
+        lo = max(d["addr"] // SPI_SECTOR * SPI_SECTOR, len(spi))
+        hi = -(-(d["addr"] + d["size"]) // SPI_SECTOR) * SPI_SECTOR
+        if hi > SPI_FLASH_SIZE:
+            raise ValueError(f"boot fs entry {d['tag']} is outside the SPI flash")
+        if hi > lo:
+            ranges.append((lo, hi))
+    out = []
+    for lo, hi in sorted(ranges):
+        if out and lo <= out[-1][1]:
+            out[-1] = (out[-1][0], max(hi, out[-1][1]))
+        else:
+            out.append((lo, hi))
+    if sum(hi - lo for lo, hi in out) > MAX_EXTRA_BACKUP:
+        raise ValueError("boot fs entries outside the boot fs region are too large")
+    return out
+
+
+def find_boardcfg(img: FlashImage):
+    return next(
+        (d for d in boot_fs_descriptors(img.spi[0]) if d["tag"] == "boardcfg"), None
+    )
+
+
+def board_table(img: FlashImage):
+    """(raw read-only table, board id), or (None, None) if there is no valid one."""
+    try:
+        d = find_boardcfg(img)
+    except ValueError:
+        return None, None
+    raw = img.read_spi(d["addr"], d["size"]) if d else None
+    board_id = decode_board_id(raw) if raw else None
+    return (raw, board_id) if board_id else (None, None)
+
+
+def set_board_table(img: FlashImage, table: bytes) -> FlashImage:
+    """Copy of img with table stored where its boardcfg descriptor points, and
+    the size and checksums in that descriptor updated to match."""
+    d = find_boardcfg(img)
+    if d is None:
+        raise ValueError("image has no boardcfg entry")
+    if len(table) > BOARDCFG_MAX:
+        raise ValueError(f"read-only table is too large ({len(table)} bytes)")
+    spi = {addr: bytearray(data) for addr, data in img.spi.items()}
+    fd = spi[0][d["off"] : d["off"] + FD_SIZE]
+    flags = struct.unpack_from("<I", fd, 8)[0]
+    struct.pack_into("<II", fd, 8, flags & ~0xFFFFFF | len(table), word_sum(table))
+    struct.pack_into("<I", fd, 28, word_sum(bytes(fd[:28])))
+    spi[0][d["off"] : d["off"] + FD_SIZE] = fd
+
+    sector = d["addr"] // SPI_SECTOR * SPI_SECTOR
+    if img.read_spi(sector, SPI_SECTOR) is None:
+        spi[sector] = bytearray(b"\xff" * SPI_SECTOR)
+    base = max(b for b in spi if b <= d["addr"])
+    spi[base][d["addr"] - base : d["addr"] - base + len(table)] = table
+    return FlashImage(img.dmc, {addr: bytes(data) for addr, data in spi.items()})
+
+
+def save_image(dest: Path, img: FlashImage):
+    dest.mkdir(parents=True, exist_ok=True)
+    files = []
+    for space, addr, data in img.regions():
+        if space == "dmc":
+            name = DMC_BIN
+        else:
+            name = SPI_BIN if addr == 0 else f"spi_extra_{addr:#x}.bin"
+        (dest / name).write_bytes(data)
+        files.append(
+            {
+                "file": name,
+                "space": space,
+                "addr": addr,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
+    board_id = board_table(img)[1]
+    manifest = {
+        "tool": f"{TOOL_NAME} {TOOL_VERSION}",
+        "board_id": f"{board_id:#x}" if board_id else None,
+        "files": files,
+    }
+    (dest / MANIFEST).write_text(json.dumps(manifest, indent=1) + "\n")
+
+
+def load_image(src: Path) -> FlashImage:
+    """Read what save_image() wrote, or a backup from tool version 0.1.x, which
+    has no manifest."""
+    if not (src / MANIFEST).exists():
+        return FlashImage(
+            (src / DMC_BIN).read_bytes(), {0: (src / SPI_BIN).read_bytes()}
+        )
+    dmc, spi = None, {}
+    try:
+        for f in json.loads((src / MANIFEST).read_text())["files"]:
+            if Path(f["file"]).name != f["file"]:
+                raise ValueError(f"bad file name {f['file']!r}")
+            data = (src / f["file"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != f["sha256"]:
+                raise ValueError(f"{f['file']} does not match its SHA-256")
+            if f["space"] == "dmc":
+                dmc = data
+            else:
+                spi[int(f["addr"])] = data
+    except (KeyError, TypeError) as e:
+        raise ValueError(f"bad {MANIFEST}: {e!r}") from e
+    if dmc is None or 0 not in spi:
+        raise ValueError(f"{MANIFEST} does not list both flashes")
+    return FlashImage(dmc, spi)
+
+
+def check_image(img: FlashImage):
+    """Refuse an image that cannot boot or cannot be written as whole sectors."""
+    if len(img.dmc) != DMC_FLASH_SIZE:
+        raise ValueError(f"DMC image is {len(img.dmc):#x}, not {DMC_FLASH_SIZE:#x}")
+    if analyze_dmc(img.dmc)["blank"]:
+        raise ValueError("DMC image is blank")
+    end = 0
+    for addr, data in sorted(img.spi.items()):
+        if addr % SPI_SECTOR or len(data) % SPI_SECTOR or not data:
+            raise ValueError(f"SPI region {addr:#x} is not whole sectors")
+        if addr < end or addr + len(data) > SPI_FLASH_SIZE:
+            raise ValueError(f"SPI region {addr:#x} overlaps or is out of range")
+        end = addr + len(data)
+    fds = boot_fs_descriptors(img.spi[0])
+    if not fds:
+        raise ValueError("SPI image has no boot fs")
+    for d in fds:
+        if d["tag"] != "boardcfg" and img.read_spi(d["addr"], d["size"]) is None:
+            raise ValueError(f"boot fs entry {d['tag']} is missing from the image")
+
+
+def load_downgrade(spi_end: int) -> FlashImage:
+    """The bundled old firmware. The SPI image is padded with 0xFF to spi_end so
+    that the newer boot fs is erased. It has no read-only table yet."""
+    src = resource_root() / "downgrade"
+    if not (src / DOWNGRADE_SPI).exists() or not (src / DOWNGRADE_DMC).exists():
+        raise ValueError(
+            "this build has no old firmware; rebuild after "
+            "./fetch-inputs.sh --with-downgrade"
+        )
+    spi = (src / DOWNGRADE_SPI).read_bytes()
+    return FlashImage(
+        (src / DOWNGRADE_DMC).read_bytes(), {0: spi.ljust(spi_end, b"\xff")}
+    )
+
+
+def finalize_image(img, current, new_table, restoring, allow_id_change=False):
+    """Settle the read-only table of an image about to be written.
+
+    current is the backup just taken (None with --skip-backup), new_table the
+    table for an explicit --board-id/--pcb-id (else None). Returns
+    (image, board id); raises ValueError if the board must not be written.
+    """
+    cur_table, cur_id = board_table(current) if current else (None, None)
+    if cur_id and cur_id >> 36 != UPI:
+        raise ValueError(
+            f"the connected board has board id {cur_id:#x}, which is not an Orion SLT"
+        )
+    own_id = board_table(img)[1] if restoring else None
+    if own_id:
+        if new_table:
+            raise ValueError(
+                f"the backup has its own board id {own_id:#x}; drop --board-id/--pcb-id"
+            )
+        if cur_id not in (None, GENERIC_BOARD_ID, own_id) and not allow_id_change:
+            raise ValueError(
+                f"the backup is from board {own_id:#x} but this is board {cur_id:#x} "
+                "(--allow-id-change to override)"
+            )
+    else:
+        table = new_table or cur_table
+        if not table:
+            raise ValueError(
+                "no valid read-only table on the board or in the image; "
+                "pass --pcb-id or --board-id"
+            )
+        img = set_board_table(img, table)
+        own_id = board_table(img)[1]
+    if not own_id or own_id >> 36 != UPI:
+        raise ValueError(f"board id {own_id or 0:#x} is not an Orion SLT")
+    check_image(img)
+    return img, own_id
+
+
+def plan_write(base: int, data: bytes, sector: int, page: int = 0x100):
+    """(ranges to only erase, chunks to erase and program).
+
+    Blank pages are left erased and not programmed with 0xFF, because MCUboot
+    later writes its trailers to erased flash.
+    """
+    erase, chunks = [], []
+    for off in range(0, len(data), sector):
+        sec = data[off : off + sector]
+        if not sec.strip(b"\xff"):
+            if erase and erase[-1][1] == base + off:
+                erase[-1] = (erase[-1][0], base + off + sector)
+            else:
+                erase.append((base + off, base + off + sector))
+            continue
+        for p in range(0, len(sec), page):
+            chunk = sec[p : p + page]
+            if not chunk.strip(b"\xff"):
+                continue
+            addr = base + off + p
+            if chunks and chunks[-1][0] + len(chunks[-1][1]) == addr:
+                chunks[-1][1].extend(chunk)
+            else:
+                chunks.append((addr, bytearray(chunk)))
+    return erase, chunks
 
 
 def fmt_cmp(results):
@@ -577,43 +867,124 @@ def read_block(target, addr, size, label):
     return bytes(out)
 
 
-def dump_flashes(workdir: Path, adapter_id: str, dest: Path, spi_size: int):
-    """Halt the DMC, read SPI + DMC flash to files, then reset and resume."""
-    dest.mkdir(parents=True, exist_ok=True)
+def dump_flashes(
+    workdir: Path, adapter_id: str, dest: Path, spi_size: int, extras: bool = False
+) -> FlashImage:
+    """Halt the DMC, read SPI + DMC flash to files, then reset and resume. With
+    extras, also read boot fs entries that lie beyond spi_size."""
     session = open_target_session(workdir, adapter_id)
     try:
         target = session.board.target
         # Halt so DMFW is not driving the shared SPI bus while the FLM reads it
         target.reset_and_halt()
         dmc = read_block(target, DMC_FLASH_BASE, DMC_FLASH_SIZE, "DMC flash")
-        (dest / "dmc_flash_0x08000000.bin").write_bytes(dmc)
-        spi = read_block(target, 0x0, spi_size, "SPI boot fs")
-        (dest / "spi_bootfs_0x0.bin").write_bytes(spi)
+        spi = {0: read_block(target, 0x0, spi_size, "SPI boot fs")}
+        if extras:
+            try:
+                extents = extra_extents(spi[0])
+            except ValueError as e:
+                print(f"WARNING: only the boot fs region is backed up: {e}")
+                extents = []
+            for lo, hi in extents:
+                spi[lo] = read_block(target, lo, hi - lo, f"SPI at {lo:#x}")
+        img = FlashImage(dmc, spi)
+        save_image(dest, img)
         target.reset_and_halt()
         target.resume()
     finally:
         session.close()
-    return dmc, spi
+    return img
 
 
 def stage_backup(a):
     workdir = Path(a._workdir)
-    exp = expected_summary(
-        workdir / "expected" / "tt_boot_fs_recovery.hex", _tt_boot_fs(workdir)
-    )
+    tbf = _tt_boot_fs(workdir)
+    exp = expected_summary(workdir / "expected" / "tt_boot_fs_recovery.hex", tbf)
     dest = workdir.parent / "backup"
-    dmc, spi = dump_flashes(workdir, a.adapter_id, dest, exp["spi_end"])
+    img = dump_flashes(workdir, a.adapter_id, dest, exp["spi_end"], extras=True)
     print(f"Backup written to {dest}")
-    print(f"  DMC flash  : {len(dmc):#x} bytes, {describe_dmc(analyze_dmc(dmc))}")
-    try:
-        s = analyze_spi(spi, _tt_boot_fs(workdir))
-        bid = f"{s['board_id']:#x}" if s["board_id"] is not None else "?"
-        print(f"  SPI bootfs : {len(spi):#x} bytes, valid boot fs, board_id {bid}")
-        if s["dmfwimg_header"]:
-            print(f"               dmfwimg version {s['dmfwimg_header']['version']}")
-    except Exception as e:
-        print(f"  SPI bootfs : {len(spi):#x} bytes, not a valid boot fs ({e})")
+    print(
+        f"  DMC flash  : {len(img.dmc):#x} bytes, {describe_dmc(analyze_dmc(img.dmc))}"
+    )
+    for addr, data in sorted(img.spi.items()):
+        print(f"  SPI flash  : {addr:#x}-{addr + len(data):#x}")
+    board_id = board_table(img)[1]
+    print(f"  board id   : {f'{board_id:#x}' if board_id else 'no valid table found'}")
     return STAGE_OK
+
+
+def stage_write(a):
+    """Write image/ (made by --downgrade or --restore) and compare the readback
+    while the DMC is still halted, so that nothing can have changed it."""
+    from pyocd.flash.eraser import FlashEraser
+    from pyocd.flash.loader import FlashLoader
+
+    workdir = Path(a._workdir)
+    img = load_image(workdir.parent / "image")
+    check_image(img)
+    logging.getLogger("pyocd.flash.eraser").setLevel(logging.WARNING)
+    session = open_target_session(workdir, a.adapter_id)
+    try:
+        target = session.board.target
+        # Halt so DMFW is not driving the shared SPI bus while the FLM uses it
+        target.reset_and_halt()
+        erase, chunks = [], []
+        for space, addr, data in img.regions():
+            sector = DMC_SECTOR if space == "dmc" else SPI_SECTOR
+            for probe in (addr, addr + len(data) - 1):
+                region = target.memory_map.get_region_for_address(probe)
+                actual = region.flash.get_sector_info(probe).size
+                if actual != sector:
+                    raise RuntimeError(f"sector size at {probe:#x} is {actual:#x}")
+            e, c = plan_write(addr, data, sector)
+            erase += e
+            chunks += c
+
+        mark_state(workdir, "erase_started")
+        print(f"Erasing {sum(hi - lo for lo, hi in erase):#x} bytes of unused flash...")
+        if erase:
+            FlashEraser(session, FlashEraser.Mode.SECTOR).erase(erase)
+        mark_state(workdir, "program_started")
+        print(f"Programming {sum(len(d) for _, d in chunks):#x} bytes...")
+        loader = FlashLoader(
+            session, chip_erase="sector", smart_flash=False, keep_unwritten=False
+        )
+        for addr, data in chunks:
+            loader.add_data(addr, list(data))
+        loader.commit()
+        mark_state(workdir, "program_done")
+
+        try:
+            target.reset_and_halt()
+            spi = {
+                addr: read_block(target, addr, len(data), f"SPI at {addr:#x}")
+                for addr, data in sorted(img.spi.items())
+            }
+            dmc = read_block(target, DMC_FLASH_BASE, len(img.dmc), "DMC flash")
+            got = FlashImage(dmc, spi)
+            save_image(workdir.parent / "readback", got)
+        except Exception as e:
+            print(f"readback failed: {e!r}")
+            return STAGE_VERIFY_READBACK_FAILED
+        ok = compare_images(img, got)
+        print("VERIFY RESULT:", "PASS" if ok else "FAIL")
+        target.reset_and_halt()
+        target.resume()
+        return STAGE_OK if ok else STAGE_VERIFY_MISMATCH
+    finally:
+        session.close()
+
+
+def compare_images(want: FlashImage, got: FlashImage) -> bool:
+    ok = True
+    for (space, addr, a), (_, _, b) in zip(want.regions(), got.regions()):
+        bad = sum(x != y for x, y in zip(a, b)) + abs(len(a) - len(b))
+        ok = ok and not bad
+        print(
+            f"  {'FAIL' if bad else 'PASS'}  {space} {addr:#x}-{addr + len(a):#x}: "
+            f"{f'{bad} bytes differ' if bad else 'identical'}"
+        )
+    return ok
 
 
 def describe_dmc(info):
@@ -689,11 +1060,11 @@ def stage_verify(a):
     exp = expected_summary(workdir / "expected" / "tt_boot_fs_recovery.hex", tbf)
     dest = workdir.parent / "readback"
     try:
-        dmc, spi = dump_flashes(workdir, a.adapter_id, dest, exp["spi_end"])
+        img = dump_flashes(workdir, a.adapter_id, dest, exp["spi_end"])
     except Exception as e:
         print(f"readback failed: {e!r}")
         return STAGE_VERIFY_READBACK_FAILED
-    ok = verify_images(exp, dmc, spi, tbf)
+    ok = verify_images(exp, img.dmc, img.spi[0], tbf)
     print("VERIFY RESULT:", "PASS" if ok else "FAIL")
     return STAGE_OK if ok else STAGE_VERIFY_MISMATCH
 
@@ -822,6 +1193,7 @@ STAGES = {
     "backup": stage_backup,
     "recover": stage_recover,
     "verify": stage_verify,
+    "write": stage_write,
     "pcie": stage_pcie,
 }
 
@@ -861,6 +1233,79 @@ def compute_board_id(a):
             raise ValueError("--pcb-id must fit in 32 bits")
         bid |= pcb
     return bid
+
+
+def load_source(a, outdir: Path, spi_end: int):
+    """The image for --downgrade/--restore, before its read-only table is
+    settled; None for a normal update."""
+    if a.downgrade:
+        img = load_downgrade(spi_end)
+    elif a.restore:
+        src = Path(a.restore)
+        if (src / "backup").is_dir():
+            src = src / "backup"
+        for name in ("backup", "image", "readback"):
+            if src.resolve() == (outdir / name).resolve():
+                raise ValueError("--out-dir would overwrite the backup being restored")
+        img = load_image(src)
+        log.info("Restoring from %s", src)
+    else:
+        return None
+    check_image(img)
+    board_id = board_table(img)[1]
+    if board_id and board_id >> 36 != UPI:
+        raise ValueError(
+            f"the image has board id {board_id:#x}, which is not an Orion SLT"
+        )
+    return img
+
+
+def write_image(a, outdir: Path, workdir: Path, stage_args, timeouts, logfile) -> int:
+    """Steps 4-6 for --downgrade/--restore. Returns the exit code."""
+    rc, to = run_stage("write", stage_args, timeouts["write"], logfile)
+    st = read_state(workdir)
+    retry = f"--restore {outdir / 'image'}"
+    if rc == STAGE_VERIFY_MISMATCH:
+        log.error(
+            "Verification FAILED: readback does not match the image. Retry with %s",
+            retry,
+        )
+        return EXIT_VERIFY_MISMATCH
+    if rc != STAGE_OK:
+        if "program_done" in st:
+            log.error(
+                "Programmed, but could not read the flash back. Retry with %s", retry
+            )
+            return EXIT_TIMEOUT if to else EXIT_VERIFY_READBACK_FAILED
+        if "erase_started" in st:
+            log.error(
+                "FLASH IS ONLY PARTLY WRITTEN. The board will not boot. Retry with %s "
+                "(the previous contents are in %s).",
+                retry,
+                outdir / "backup",
+            )
+            return EXIT_TIMEOUT if to else EXIT_ERASED_NOT_PROGRAMMED
+        log.error("Failed before the erase step; flash was NOT touched.")
+        return EXIT_TIMEOUT if to else EXIT_PREFLASH_FAILED
+
+    if a.downgrade:
+        log.info(
+            "The PCIe check does not support the old firmware. Power-cycle the "
+            "station and check with: lspci -d 1e52:"
+        )
+    elif not a.skip_pcie_check:
+        rc, _ = run_stage("pcie", stage_args, timeouts["pcie"], logfile)
+        if rc != STAGE_OK:
+            log.warning(
+                "Flash verified OK, but the card did not re-enumerate cleanly on PCIe. "
+                "Power-cycle the station and check with lspci -d 1e52:"
+            )
+    log.info(
+        "SUCCESS: %s written and verified. Log: %s",
+        "old firmware" if a.downgrade else "backup",
+        logfile,
+    )
+    return EXIT_OK
 
 
 def setup_logging(outdir: Path, verbose: int):
@@ -916,6 +1361,23 @@ def build_parser():
         "--board-id",
         metavar="INT",
         help="raw board id to program (default 0x37100000000)",
+    )
+    m = p.add_mutually_exclusive_group()
+    m.add_argument(
+        "--downgrade",
+        action="store_true",
+        help="write the bundled old firmware instead of updating; keeps the board's "
+        "read-only table unless --pcb-id/--board-id is given",
+    )
+    m.add_argument(
+        "--restore",
+        metavar="DIR",
+        help="write back a backup: the output folder of an earlier run, or its backup/ folder",
+    )
+    p.add_argument(
+        "--allow-id-change",
+        action="store_true",
+        help="with --restore, accept a backup taken from a different board",
     )
     p.add_argument(
         "--out-dir",
@@ -978,8 +1440,14 @@ def main(argv=None):
             print(f"{p.unique_id}  {p.description}")
         return EXIT_OK
 
+    explicit_id = bool(a.board_id or a.pcb_id)
     try:
         board_id = compute_board_id(a)
+        if a.downgrade and a.skip_backup and not explicit_id:
+            raise ValueError(
+                "--downgrade --skip-backup needs --pcb-id or --board-id, because the "
+                "board's own read-only table is taken from the backup"
+            )
     except ValueError as e:
         print(f"error: {e}")
         return EXIT_USAGE
@@ -998,7 +1466,8 @@ def main(argv=None):
         logfile = setup_logging(outdir, a.verbose)
     log.info("%s %s  (%s)", TOOL_NAME, TOOL_VERSION, "DRY RUN" if a.dry_run else "LIVE")
     log.info("Output folder: %s", outdir)
-    log.info("Board id to program: %#x", board_id)
+    if not (a.downgrade or a.restore):
+        log.info("Board id to program: %#x", board_id)
     timeouts = {k: int(v * a.timeout_scale) for k, v in TIMEOUTS.items()}
 
     if os.geteuid() != 0 and not a.no_root_check and not a.dry_run:
@@ -1016,12 +1485,17 @@ def main(argv=None):
         import tt_boot_fs
 
         exp = expected_summary(exp_hex, tt_boot_fs)
-        log_expected(exp)
+        if not (a.downgrade or a.restore):
+            log_expected(exp)
         log.info("pyocd target %s resolved from bundled pack", PYOCD_TARGET)
     except Exception as e:
         log.exception("Preparation failed: %s", e)
         return EXIT_PREFLASH_FAILED
-    stage_args = ["--_workdir", str(workdir), "--board-id", f"{board_id:#x}"]
+    try:
+        source = load_source(a, outdir, exp["spi_end"])
+    except (OSError, ValueError) as e:
+        log.error("Cannot use this image, flash was NOT touched: %s", e)
+        return EXIT_PREFLASH_FAILED
 
     # 2. probe
     adapter_id, rc = select_probe(a.adapter_id)
@@ -1033,7 +1507,7 @@ def main(argv=None):
             return EXIT_OK
         return rc
     log.info("Using ST-Link %s", adapter_id)
-    stage_args += ["--adapter-id", adapter_id]
+    stage_args = ["--_workdir", str(workdir), "--adapter-id", adapter_id]
 
     # 3. backup
     if not a.skip_backup:
@@ -1044,12 +1518,30 @@ def main(argv=None):
                 "(ST-Link on the DMC SWD header, board powered) and re-run."
             )
             return EXIT_TIMEOUT if to else EXIT_PREFLASH_FAILED
+    if source is not None:
+        try:
+            image, board_id = finalize_image(
+                source,
+                None if a.skip_backup else load_image(outdir / "backup"),
+                exp["spi"]["boardcfg"] if explicit_id else None,
+                bool(a.restore),
+                a.allow_id_change,
+            )
+            save_image(outdir / "image", image)
+        except (OSError, ValueError) as e:
+            log.error("Stopping, flash was NOT touched: %s", e)
+            return EXIT_PREFLASH_FAILED
+        log.info("Image to write: %s, board id %#x", outdir / "image", board_id)
+    stage_args += ["--board-id", f"{board_id:#x}"]
     if a.dry_run:
         log.info(
             "DRY RUN complete: stopping before erase/program. Backups are in %s",
             outdir / "backup",
         )
         return EXIT_OK
+
+    if source is not None:
+        return write_image(a, outdir, workdir, stage_args, timeouts, logfile)
 
     # 4. recover (erase + program) via unmodified upstream tool
     rc, to = run_stage("recover", stage_args, timeouts["recover"], logfile)

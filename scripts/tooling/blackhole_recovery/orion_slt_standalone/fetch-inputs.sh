@@ -6,26 +6,73 @@
 #   - the recovery scripts, taken from this repository at the release tag
 #   - the release's recovery bundle, trimmed to the orion_slt entry
 #   - the STM32G0 CMSIS pack
+#   - optionally, the old firmware for --downgrade, from Confluence or a folder
 # Needs git, curl and network access.
+#
+# Usage:  ./fetch-inputs.sh                       # no old firmware
+#         ./fetch-inputs.sh --with-downgrade      # download it from Confluence
+#         ./fetch-inputs.sh --downgrade-from DIR  # copy it from DIR
+#
+# --with-downgrade needs ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN, see README.md.
 set -euo pipefail
 
-FW_TAG=v19.17.2
-FW_COMMIT=633e8a91f9bb6d366325438cecd3a7a2012202a0
+FW_TAG=v19.17.3
+FW_COMMIT=10543dc56799edfda1eeb16f9e832f3f5068c62c
 FW_REPO=https://github.com/tenstorrent/tt-system-firmware
 BUNDLE=fw-pack-$FW_TAG-recovery
-BUNDLE_SHA256=dd54c9ffb10bbdee4873dc32ad7a852c8dc99a106cd218469690bf2d27ccd238
+BUNDLE_SHA256=236910693047958e2f6625dbf9754c9d5738c177af6ca6973d346dbcec6c657e
 PACK=Keil.STM32G0xx_DFP.2.1.0.pack
 PACK_SHA256=3076c0f9a6a9a99f7a2325a2e519bed0ac3a3c1db3553748ceeb5b0676645889
+
+# Old firmware: DMC flash image (BMFW 0.3.1) and SPI image (CMFW 0.7.1), attached
+# to the Orion-SLT 2 Bring-Up page
+OLD_URL=https://tenstorrent.atlassian.net/wiki/rest/api/content/1703870606/child/attachment
+OLD_DMC=bmfw_orion_slt1.bin
+OLD_DMC_ID=att1699250876
+OLD_DMC_SHA256=26e0581157724b2c8beb8d968b9033ce28fbff87752ed21f67f50579a469e4f3
+OLD_SPI=spi_ffs_eeprom.bin
+OLD_SPI_ID=att1706950680
+OLD_SPI_SHA256=ca9f77a4d35b4df567f2dfed44bd9b6b3b52ed7347d5f509a829d8051a71d88f
+
+OLD_DIR=
+DOWNLOAD_OLD=
+if [ $# -eq 1 ] && [ "$1" = --with-downgrade ]; then
+  DOWNLOAD_OLD=1
+  if [ -z "${ATLASSIAN_EMAIL:-}" ] || [ -z "${ATLASSIAN_API_TOKEN:-}" ]; then
+    echo "--with-downgrade needs ATLASSIAN_EMAIL and ATLASSIAN_API_TOKEN" >&2
+    exit 2
+  fi
+elif [ $# -eq 2 ] && [ "$1" = --downgrade-from ]; then
+  OLD_DIR="$(cd "$2" && pwd)"
+  printf '%s  %s\n' "$OLD_DMC_SHA256" "$OLD_DIR/$OLD_DMC" \
+    "$OLD_SPI_SHA256" "$OLD_DIR/$OLD_SPI" | sha256sum -c -
+elif [ $# -ne 0 ]; then
+  echo "usage: $0 [--with-downgrade | --downgrade-from DIR]" >&2
+  exit 2
+fi
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 REPO="$(git rev-parse --show-toplevel)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-fetch() { # url sha256 output
-  curl -fsSL --retry 3 -o "$3" "$1"
+fetch() { # url sha256 output [curl options]
+  curl -fsSL --retry 3 "${@:4}" -o "$3" "$1"
   echo "$2  $3" | sha256sum -c -
 }
+
+# Pass the token through a config file, so that it does not show up in ps.
+fetch_old() { # attachment-id sha256 output
+  fetch "$OLD_URL/$1/download" "$2" "$3" \
+    -K <(printf 'user = "%s:%s"\n' "$ATLASSIAN_EMAIL" "$ATLASSIAN_API_TOKEN")
+}
+
+if [ -n "$DOWNLOAD_OLD" ]; then
+  OLD_DIR="$TMP/old"
+  mkdir "$OLD_DIR"
+  fetch_old "$OLD_DMC_ID" "$OLD_DMC_SHA256" "$OLD_DIR/$OLD_DMC"
+  fetch_old "$OLD_SPI_ID" "$OLD_SPI_SHA256" "$OLD_DIR/$OLD_SPI"
+fi
 
 fetch "$FW_REPO/releases/download/$FW_TAG/$BUNDLE.tar.gz" "$BUNDLE_SHA256" "$TMP/$BUNDLE.tar.gz"
 fetch "https://www.keil.com/pack/$PACK" "$PACK_SHA256" "$TMP/$PACK"
@@ -66,4 +113,8 @@ tar --sort=name --owner=0 --group=0 --mtime=2026-01-01 -czf \
   "vendor/bundle/$BUNDLE-orion_slt.tar.gz" -C "$TMP/slim" .
 
 cp "$TMP/$PACK" vendor/packs/
-echo "vendor/ is ready ($FW_TAG)"
+if [ -n "$OLD_DIR" ]; then
+  mkdir vendor/downgrade
+  cp "$OLD_DIR/$OLD_DMC" "$OLD_DIR/$OLD_SPI" vendor/downgrade/
+fi
+echo "vendor/ is ready ($FW_TAG, $([ -n "$OLD_DIR" ] && echo with || echo without) old firmware)"
