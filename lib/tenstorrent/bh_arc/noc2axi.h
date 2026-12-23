@@ -47,13 +47,6 @@ static inline void NOC2AXIWrite32(const uint8_t noc_id, const uint8_t tlb_entry,
 	WriteReg((uint32_t)GetTlbWindowAddr(noc_id, tlb_entry, addr), data);
 }
 
-static inline void NOC2AXIWrite8(const uint8_t noc_id, const uint8_t tlb_entry, const uint64_t addr,
-				 const uint8_t data)
-{
-	uint8_t volatile *_addr = GetTlbWindowAddr(noc_id, tlb_entry, addr);
-	*_addr = data;
-}
-
 static inline uint32_t NOC2AXIRead32(const uint8_t noc_id, const uint8_t tlb_entry,
 				     const uint64_t addr)
 {

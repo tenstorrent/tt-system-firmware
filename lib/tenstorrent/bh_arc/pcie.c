@@ -121,13 +121,6 @@ static inline void WritePcieTlbConfigReg(const uint32_t addr, const uint32_t dat
 	NOC2AXIWrite32(noc_id, PCIE_TLB_CONFIG_TLB, addr, data);
 }
 
-static inline void WriteDbiRegByte(const uint32_t addr, const uint8_t data)
-{
-	const uint8_t noc_id = 0;
-
-	NOC2AXIWrite8(noc_id, PCIE_DBI_REG_TLB, addr, data);
-}
-
 static inline void WriteSiiReg(const uint32_t addr, const uint32_t data)
 {
 	const uint8_t noc_id = 0;
@@ -140,31 +133,6 @@ static inline uint32_t ReadSiiReg(const uint32_t addr)
 	const uint8_t noc_id = 0;
 
 	return NOC2AXIRead32(noc_id, PCIE_SII_REG_TLB, addr);
-}
-
-static inline void WriteSerdesAlphaCoreReg(const uint8_t inst, const uint32_t addr,
-					   const uint32_t data)
-{
-	const uint8_t noc_id = 0;
-	uint8_t tlb = (inst == 0) ? PCIE_SERDES0_ALPHACORE_TLB : PCIE_SERDES1_ALPHACORE_TLB;
-
-	NOC2AXIWrite32(noc_id, tlb, addr, data);
-}
-
-static inline uint32_t ReadSerdesAlphaCoreReg(const uint8_t inst, const uint32_t addr)
-{
-	const uint8_t noc_id = 0;
-	uint8_t tlb = (inst == 0) ? PCIE_SERDES0_ALPHACORE_TLB : PCIE_SERDES1_ALPHACORE_TLB;
-
-	return NOC2AXIRead32(noc_id, tlb, addr);
-}
-
-static inline void WriteSerdesCtrlReg(const uint8_t inst, const uint32_t addr, const uint32_t data)
-{
-	const uint8_t noc_id = 0;
-	uint8_t tlb = (inst == 0) ? PCIE_SERDES0_CTRL_TLB : PCIE_SERDES1_CTRL_TLB;
-
-	NOC2AXIWrite32(noc_id, tlb, addr, data);
 }
 
 /* Wrapper for ARC DMA, used by libpciesd.a */
