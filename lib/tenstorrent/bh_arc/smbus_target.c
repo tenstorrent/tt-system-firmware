@@ -30,7 +30,7 @@
 #define CM_I2C_DM_TARGET_INST 0
 
 /***Start of SMBus handlers***/
-static const struct device *smbus_target = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(smbus_target0));
+static const struct device *smbus_target = DEVICE_DT_GET(DT_NODELABEL(smbus_target0));
 
 static int32_t Dm2CmSendFanSpeedHandler(const uint8_t *data, uint8_t size)
 {

@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+# Emulated BH SMC peripherals for running lib/tenstorrent/bh_arc without
+# real SMC hardware. Enabled automatically on emulated boards by
+# cmake/tt_bh_smc_emul_snippet.cmake.
+name: tt-bh-smc-emul
+append:
+  EXTRA_DTC_OVERLAY_FILE: tt_bh_smc_emul.overlay
+  EXTRA_CONF_FILE: tt_bh_smc_emul.conf

@@ -8,7 +8,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/ztest.h>
 
-const struct device *wdog = DEVICE_DT_GET_OR_NULL(DT_ALIAS(wdog));
+const struct device *wdog = DEVICE_DT_GET(DT_ALIAS(wdog));
 
 ZTEST_SUITE(wdog, NULL, NULL, NULL, NULL, NULL);
 

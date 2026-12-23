@@ -20,7 +20,7 @@
 #include "bh_reset.h"
 
 LOG_MODULE_REGISTER(power, CONFIG_TT_APP_LOG_LEVEL);
-static const struct device *pll4 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll4));
+static const struct device *pll4 = DEVICE_DT_GET(DT_NODELABEL(pll4));
 
 static bool power_state[BH_POWER_DOMAIN_COUNT] = {
 	[BH_POWER_DOMAIN_AICLK] = false,
