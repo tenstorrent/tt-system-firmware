@@ -185,10 +185,13 @@ enum smc_msg_status {
 	SMC_MSG_STATUS_OPCODE_BASE = 256,
 };
 
-/* Execution class: which firmware thread runs the handler. Bulk-data is routed, not declared. */
+/*
+ * Execution class: which firmware thread runs the handler. No handler runs on the dispatcher.
+ * Each class has one thread, which takes its requests in doorbell order.
+ */
 enum smc_msg_class {
-	SMC_MSG_CLASS_INLINE = 0,   /* dispatcher thread; must not sleep or poll hardware */
-	SMC_MSG_CLASS_DEFERRED = 1, /* deferred worker thread; may sleep or poll hardware */
+	SMC_MSG_CLASS_DEFERRED = 0, /* deferred worker thread; may sleep or poll hardware */
+	SMC_MSG_CLASS_BULK = 1, /* bulk-data worker thread; moves bulk data to or from the host */
 };
 
 /* Opcode attributes */
@@ -203,28 +206,40 @@ enum smc_msg_class {
  *   X(name, opcode, class, timeout_ms, attributes)
  *
  * timeout_ms is the worst-case latency: the KMD fails the request with -ETIMEDOUT after it.
+ * An opcode is in SMC_MSG_CLASS_BULK exactly when it has SMC_MSG_OPF_BULK_IN or _OUT.
  * Argument and response structs are struct smc_msg_<name>_args and _rsp below; opcodes with no
  * arguments or response have no struct.
  */
 #define SMC_MSG_OPCODE_TABLE(X)                                                                    \
-	X(PING, 0x0001, SMC_MSG_CLASS_INLINE, 100, 0)                                              \
-	X(GET_INFO, 0x0002, SMC_MSG_CLASS_INLINE, 100, 0)                                          \
-	X(READ_TELEM, 0x0003, SMC_MSG_CLASS_INLINE, 100, 0)                                        \
+	X(PING, 0x0001, SMC_MSG_CLASS_DEFERRED, 100, 0)                                            \
+	X(GET_INFO, 0x0002, SMC_MSG_CLASS_DEFERRED, 100, 0)                                        \
+	X(READ_TELEM, 0x0003, SMC_MSG_CLASS_DEFERRED, 100, 0)                                      \
 	X(TELEM_START, 0x0100, SMC_MSG_CLASS_DEFERRED, 1000, SMC_MSG_OPF_KERNEL_ONLY)              \
 	X(TELEM_STOP, 0x0101, SMC_MSG_CLASS_DEFERRED, 1000, SMC_MSG_OPF_KERNEL_ONLY)               \
 	X(LOG_START, 0x0102, SMC_MSG_CLASS_DEFERRED, 1000, SMC_MSG_OPF_KERNEL_ONLY)                \
 	X(LOG_STOP, 0x0103, SMC_MSG_CLASS_DEFERRED, 1000, SMC_MSG_OPF_KERNEL_ONLY)                 \
 	X(TEST_SLEEP, 0x0F00, SMC_MSG_CLASS_DEFERRED, 1000, 0)                                     \
-	X(TEST_PENDING, 0x0F01, SMC_MSG_CLASS_INLINE, 1000, 0)                                     \
-	X(TEST_BULK_FILL, 0x0F02, SMC_MSG_CLASS_DEFERRED, 5000, SMC_MSG_OPF_BULK_IN)               \
-	X(TEST_BULK_CRC, 0x0F03, SMC_MSG_CLASS_DEFERRED, 5000, SMC_MSG_OPF_BULK_OUT)               \
-	X(TEST_ADMIN, 0x0F04, SMC_MSG_CLASS_INLINE, 100, SMC_MSG_OPF_CAP_ADMIN)
+	X(TEST_PENDING, 0x0F01, SMC_MSG_CLASS_DEFERRED, 1000, 0)                                   \
+	X(TEST_BULK_FILL, 0x0F02, SMC_MSG_CLASS_BULK, 5000, SMC_MSG_OPF_BULK_IN)                   \
+	X(TEST_BULK_CRC, 0x0F03, SMC_MSG_CLASS_BULK, 5000, SMC_MSG_OPF_BULK_OUT)                   \
+	X(TEST_ADMIN, 0x0F04, SMC_MSG_CLASS_DEFERRED, 100, SMC_MSG_OPF_CAP_ADMIN)
 
 #define SMC_MSG_OPCODE_ENUM_ENTRY(name, code, cls, timeout, attrs) SMC_MSG_OP_##name = code,
 enum smc_msg_opcode {
 	SMC_MSG_OPCODE_TABLE(SMC_MSG_OPCODE_ENUM_ENTRY)
 };
 #undef SMC_MSG_OPCODE_ENUM_ENTRY
+
+/* The Bulk class and the bulk attributes must agree: firmware routes by class, and the KMD and
+ * firmware accept a bulk buffer by attribute.
+ */
+#define SMC_MSG_ASSERT_CLASS(name, code, cls, timeout, attrs)                                      \
+	SMC_MSG_STATIC_ASSERT(                                                                     \
+		((cls) == SMC_MSG_CLASS_BULK) ==                                                   \
+			(((attrs) & (SMC_MSG_OPF_BULK_IN | SMC_MSG_OPF_BULK_OUT)) != 0),           \
+		#name ": in the Bulk class exactly when it has a bulk attribute");
+SMC_MSG_OPCODE_TABLE(SMC_MSG_ASSERT_CLASS)
+#undef SMC_MSG_ASSERT_CLASS
 
 /** PING: echo value + 1. */
 struct smc_msg_PING_args {

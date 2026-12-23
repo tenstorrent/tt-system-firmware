@@ -337,22 +337,42 @@ ZTEST(smc_msg, test_bad_doorbells_are_dropped)
 	zassert_equal(ping(2, 7), 8);
 }
 
-ZTEST(smc_msg, test_inline_overtakes_deferred)
+ZTEST(smc_msg, test_ping_waits_behind_deferred)
 {
 	uint32_t slow = sleep_req(0, 200);
-
-	/* The deferred worker holds the sleep; the dispatcher still answers a ping. */
-	zassert_equal(ping(1, 1), 2);
-	zassert_not_equal(frame(0)->cpl.completed, slow, "the sleep finished too early");
-	zassert_equal(frame(0)->cpl.received, SMC_MSG_RECEIVED_MAGIC);
-
-	zassert_equal(wait_status(0, slow), SMC_MSG_STATUS_OK);
-
+	struct smc_msg_PING_args args = {.value = 1};
+	struct req r = {.opcode = SMC_MSG_OP_PING, .args = &args, .arg_len = sizeof(args)};
+	uint32_t fast = submit(1, &r);
 	struct smc_msg_TEST_SLEEP_rsp rsp;
+
+	/* No handler runs on the dispatcher: the ping queues behind the sleep on the worker. */
+	zassert_equal(wait_status(1, fast), SMC_MSG_STATUS_OK);
+	zassert_equal(frame(0)->cpl.completed, slow, "the ping overtook the sleep");
+	zassert_equal(frame(0)->cpl.status, SMC_MSG_STATUS_OK);
 
 	memcpy(&rsp, (const void *)frame(0)->cpl.rsp, sizeof(rsp));
 	zassert_true(rsp.slept_ms >= 200);
 	zassert_true(frame(0)->cpl.fw_elapsed_us >= 200 * 1000);
+	zassert_true(frame(1)->cpl.fw_elapsed_us >= 200 * 1000, "elapsed must include queueing");
+}
+
+ZTEST(smc_msg, test_bulk_overtakes_deferred)
+{
+	uint32_t slow = sleep_req(0, 200);
+	struct smc_msg_TEST_BULK_FILL_args args = {.seed = 1};
+	struct req r = {.opcode = SMC_MSG_OP_TEST_BULK_FILL,
+			.flags = SMC_MSG_FLAG_BULK_IN,
+			.args = &args,
+			.arg_len = sizeof(args),
+			.bulk_iova = BULK_IOVA,
+			.bulk_len = 64};
+
+	/* The bulk worker is its own thread, so it doesn't wait for the deferred one. */
+	zassert_equal(wait_status(1, submit(1, &r)), SMC_MSG_STATUS_OK);
+	zassert_not_equal(frame(0)->cpl.completed, slow, "the sleep finished too early");
+	zassert_equal(frame(0)->cpl.received, SMC_MSG_RECEIVED_MAGIC);
+
+	zassert_equal(wait_status(0, slow), SMC_MSG_STATUS_OK);
 }
 
 ZTEST(smc_msg, test_deferred_in_order)
@@ -372,7 +392,7 @@ ZTEST(smc_msg, test_pending)
 	uint32_t tag = submit(5, &r);
 	struct smc_msg_TEST_PENDING_rsp rsp;
 
-	/* The pending request holds no thread: the dispatcher answers a ping meanwhile. */
+	/* The pending request holds no thread: the deferred worker answers a ping meanwhile. */
 	zassert_equal(ping(6, 9), 10);
 	zassert_not_equal(frame(5)->cpl.completed, tag);
 
@@ -482,24 +502,35 @@ ZTEST(smc_msg, test_bad_bulk)
 
 ZTEST(smc_msg, test_busy)
 {
-	uint32_t tags[CONFIG_TT_SMC_MSG_NUM_CTX];
 	struct req r = {.opcode = SMC_MSG_OP_GET_INFO};
+	struct smc_msg_stats stats;
 	uint32_t extra;
 
-	/* Occupy every context: one sleeping, the rest queued behind it. */
-	for (int i = 0; i < CONFIG_TT_SMC_MSG_NUM_CTX; i++) {
-		tags[i] = sleep_req(i, 100);
+	BUILD_ASSERT(CONFIG_TT_SMC_MSG_NUM_CTX == SLOTS,
+		     "the test fills every context from a pool");
+
+	/* Fill every slot: one sleeping, the rest queued behind it, each holding a context. */
+	for (uint16_t s = 0; s < SLOTS; s++) {
+		sleep_req(s, s == 0 ? 200 : 0);
+	}
+	for (uint16_t s = 0; s < SLOTS; s++) {
+		zassert_true(wait_for(&frame(s)->cpl.received, SMC_MSG_RECEIVED_MAGIC, WAIT_MS));
 	}
 
-	extra = submit(CONFIG_TT_SMC_MSG_NUM_CTX, &r);
-	zassert_equal(wait_status(CONFIG_TT_SMC_MSG_NUM_CTX, extra), SMC_MSG_STATUS_BUSY);
+	/* A new pool can't take those contexts back; they're still queued on the worker. */
+	setup_pool();
+	extra = submit(0, &r);
+	zassert_equal(wait_status(0, extra), SMC_MSG_STATUS_BUSY);
 	zassert_equal(ctrl()->err_busy, 1);
 
-	for (int i = 0; i < CONFIG_TT_SMC_MSG_NUM_CTX; i++) {
-		uint32_t status = wait_status(i, tags[i]);
+	/* The old pool's requests finish and their responses go nowhere. */
+	k_msleep(400);
+	smc_msg_get_stats(&stats);
+	zassert_true(stats.dropped_completions >= SLOTS);
+	zassert_equal(frame(1)->cpl.completed, 0, "an old request wrote the new pool");
 
-		zassert_equal(status, SMC_MSG_STATUS_OK, "slot %d status %u", i, status);
-	}
+	/* Contexts are back. */
+	zassert_equal(ping(2, 3), 4);
 }
 
 ZTEST(smc_msg, test_teardown_stops_host_access)

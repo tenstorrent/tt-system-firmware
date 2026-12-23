@@ -31,9 +31,11 @@ config TT_SMC_MSG_NUM_CTX
 	int "Requests that can be in flight in firmware at once"
 	default 72
 	help
-	  A request that arrives when all are in use completes with BUSY.
-	  Keep this above TT_SMC_MSG_MAX_SLOTS: after the host sets up a new
-	  pool, requests from the old one can still be running.
+	  A request holds one from dispatch until its response is written,
+	  including while it waits for its worker. A request that arrives when
+	  all are in use completes with BUSY. Keep this above
+	  TT_SMC_MSG_MAX_SLOTS: after the host sets up a new pool, requests
+	  from the old one can still be queued or running.
 
 config TT_SMC_MSG_QUEUE_DEPTH
 	int "Depth of the SUBMIT doorbell queue"

@@ -9,9 +9,9 @@
  * The platform's mailbox ISR posts doorbell words with smc_msg_post_doorbell(), which only
  * queues them (and, for POOL_TEARDOWN, stops the pool at once). The dispatcher thread does the
  * rest: it serves admin words first, then for each SUBMIT reads the request half of the slot,
- * checks it, and either runs the handler (Inline), hands it to the Deferred worker, or, when the
- * frame carries bulk data, to the Bulk-data worker. Each class runs on one thread and takes
- * requests in doorbell order.
+ * checks it, and hands it to the worker of its opcode's execution class: Deferred or Bulk-data.
+ * The dispatcher runs no handler itself. Each class runs on one thread and takes requests in
+ * doorbell order.
  *
  * Every host memory access holds host_lock and checks that the pool it was meant for is still
  * the active one. Teardown takes host_lock too, so once it acknowledges, nothing touches host
@@ -557,12 +557,15 @@ static void handle_submit(uint64_t word)
 	ctx->pool_gen = gen;
 	ctx->start_cycles = start;
 
-	if (ctx->flags & (SMC_MSG_FLAG_BULK_IN | SMC_MSG_FLAG_BULK_OUT)) {
+	/* validate() made sure the frame carries a bulk buffer exactly when the class is Bulk. */
+	switch (info->cls) {
+	case SMC_MSG_CLASS_BULK:
 		k_fifo_put(&bulk_fifo, ctx);
-	} else if (info->cls == SMC_MSG_CLASS_DEFERRED) {
+		break;
+	case SMC_MSG_CLASS_DEFERRED:
+	default:
 		k_fifo_put(&deferred_fifo, ctx);
-	} else {
-		run_handler(ctx);
+		break;
 	}
 }
 
