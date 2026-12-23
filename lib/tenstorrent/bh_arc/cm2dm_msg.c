@@ -155,16 +155,6 @@ void Dm2CmReadyRequest(void)
 	PostCm2DmMsg(kCm2DmMsgIdReady, 0);
 }
 
-void UpdateAutoResetTimeoutRequest(uint32_t timeout)
-{
-	PostCm2DmMsg(kCm2DmMsgIdAutoResetTimeoutUpdate, timeout); /* in ms */
-}
-
-void UpdateTelemHeartbeatRequest(uint32_t heartbeat)
-{
-	PostCm2DmMsg(kCm2DmMsgTelemHeartbeatUpdate, heartbeat); /* in ms */
-}
-
 void RequestLedBlink(uint32_t blink_mode)
 {
 	PostCm2DmMsg(kCm2DmMsgIdLedBlink, blink_mode);
