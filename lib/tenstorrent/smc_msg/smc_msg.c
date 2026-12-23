@@ -402,7 +402,7 @@ static void pool_teardown(uint64_t word)
 
 	had_pool = pool_iova != 0;
 	if (had_pool) {
-		/* The acknowledgement is the last write to this pool. */
+		/* The acknowledgment is the last write to this pool. */
 		ctrl.teardown_ack = seq;
 		if (tp->host_write(pool_iova + offsetof(struct smc_msg_ctrl, teardown_ack), &seq,
 				   sizeof(seq)) == 0) {

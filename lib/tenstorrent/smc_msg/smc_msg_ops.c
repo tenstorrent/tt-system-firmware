@@ -5,6 +5,7 @@
 
 /* Opcodes every platform with the messaging core handles. */
 
+#include <stdbool.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
@@ -17,21 +18,25 @@
 #include "telemetry.h"
 #endif
 
-/* Copy the argument struct out of ctx, refusing a request whose arguments are too short. */
-#define GET_ARGS(c, out)                                                                           \
-	do {                                                                                       \
-		if ((c)->arg_len < sizeof(*(out))) {                                               \
-			return SMC_MSG_STATUS_BAD_ARGS;                                            \
-		}                                                                                  \
-		memcpy((out), (c)->args, sizeof(*(out)));                                          \
-	} while (0)
+/* Copy the argument struct out of ctx. False if the request's arguments are too short. */
+static bool get_args(const struct smc_msg_ctx *ctx, void *out, size_t size)
+{
+	if (ctx->arg_len < size) {
+		return false;
+	}
+
+	memcpy(out, ctx->args, size);
+	return true;
+}
 
 static int ping_handler(struct smc_msg_ctx *ctx)
 {
 	struct smc_msg_PING_args args;
 	struct smc_msg_PING_rsp rsp;
 
-	GET_ARGS(ctx, &args);
+	if (!get_args(ctx, &args, sizeof(args))) {
+		return SMC_MSG_STATUS_BAD_ARGS;
+	}
 
 	rsp.value = args.value + 1;
 	rsp.fw_epoch = smc_msg_get_transport()->fw_epoch;
@@ -65,7 +70,9 @@ static int read_telem_handler(struct smc_msg_ctx *ctx)
 	struct smc_msg_READ_TELEM_args args;
 	struct smc_msg_READ_TELEM_rsp rsp;
 
-	GET_ARGS(ctx, &args);
+	if (!get_args(ctx, &args, sizeof(args))) {
+		return SMC_MSG_STATUS_BAD_ARGS;
+	}
 
 	if (args.reserved != 0) {
 		return SMC_MSG_STATUS_BAD_ARGS;
@@ -96,7 +103,9 @@ static int test_sleep_handler(struct smc_msg_ctx *ctx)
 	struct smc_msg_TEST_SLEEP_rsp rsp;
 	int64_t start = k_uptime_get();
 
-	GET_ARGS(ctx, &args);
+	if (!get_args(ctx, &args, sizeof(args))) {
+		return SMC_MSG_STATUS_BAD_ARGS;
+	}
 
 	if (args.ms > TEST_SLEEP_MAX_MS) {
 		return SMC_MSG_STATUS_BAD_ARGS;
@@ -136,7 +145,9 @@ static int test_pending_handler(struct smc_msg_ctx *ctx)
 {
 	struct smc_msg_TEST_PENDING_args args;
 
-	GET_ARGS(ctx, &args);
+	if (!get_args(ctx, &args, sizeof(args))) {
+		return SMC_MSG_STATUS_BAD_ARGS;
+	}
 
 	if (args.ms > TEST_SLEEP_MAX_MS) {
 		return SMC_MSG_STATUS_BAD_ARGS;
@@ -165,7 +176,9 @@ static int test_bulk_fill_handler(struct smc_msg_ctx *ctx)
 	struct smc_msg_TEST_BULK_FILL_args args;
 	uint32_t buf[BULK_TEST_CHUNK / sizeof(uint32_t)];
 
-	GET_ARGS(ctx, &args);
+	if (!get_args(ctx, &args, sizeof(args))) {
+		return SMC_MSG_STATUS_BAD_ARGS;
+	}
 
 	for (uint32_t off = 0; off < ctx->bulk_len; off += sizeof(buf)) {
 		uint32_t len = MIN(sizeof(buf), ctx->bulk_len - off);
