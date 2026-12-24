@@ -10,6 +10,16 @@
  * ship in a release.
  */
 
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	/* Regulator over-temperature warning, on ASIC pad GPIO56_UART_DSR */
+	vr_hot: vr_hot {
+		compatible = "zephyr,gpio-line";
+		gpios = <&gpio3 8 GPIO_ACTIVE_LOW>;
+	};
+};
+
 &cmfw {
 	binary-path = "$BUILD_DIR/mcuboot/zephyr/zephyr.bin";
 };

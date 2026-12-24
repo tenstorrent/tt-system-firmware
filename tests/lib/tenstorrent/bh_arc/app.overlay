@@ -45,6 +45,11 @@
 		func-dwords = <51 0x39503454>, <52 0x00003133>, <61 0x31410000>;
 	};
 
+	vr_hot: vr_hot {
+		compatible = "zephyr,gpio-line";
+		gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+	};
+
 	wdt0: wdt0 {
 		compatible = "tenstorrent,bh-watchdog";
 		status = "okay";
