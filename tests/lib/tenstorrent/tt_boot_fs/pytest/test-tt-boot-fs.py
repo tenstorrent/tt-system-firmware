@@ -44,6 +44,12 @@ logger = logging.getLogger(__name__)
 
 _cached_test_image = None
 _cached_released_image = None
+
+# Tests that download from GitHub are flaky in CI, so they are skipped by default.
+RUN_NETWORK_TESTS = os.environ.get("TT_RUN_NETWORK_TESTS") == "1"
+requires_network = pytest.mark.skipif(
+    not RUN_NETWORK_TESTS, reason="network test; set TT_RUN_NETWORK_TESTS=1 to run"
+)
 _cached_corrupted_test_image = None
 
 
@@ -159,6 +165,9 @@ def get_test_image_path(tmp_path: Path):
 def gen_released_image(tmp_path: Path):
     global _cached_released_image
 
+    if not RUN_NETWORK_TESTS:
+        pytest.skip("network test; set TT_RUN_NETWORK_TESTS=1 to run")
+
     if _cached_released_image is None:
         # Test on a recent experimental release (note: stable release does not have a recovery image)
         URL = (
@@ -246,9 +255,10 @@ def test_tt_boot_fs_fsck(tmp_path: Path):
         "tt_boot_fs.fsck() succeeded with invalid image"
     )
 
-    assert tt_boot_fs.fsck(get_released_image_path(tmp_path)), (
-        "tt_boot_fs.fsck() failed with released image"
-    )
+    if RUN_NETWORK_TESTS:
+        assert tt_boot_fs.fsck(get_released_image_path(tmp_path)), (
+            "tt_boot_fs.fsck() failed with released image"
+        )
 
 
 def test_tt_boot_fs_cksum():
@@ -417,6 +427,7 @@ def test_tt_boot_fs_ls(tmp_path: Path):
     )
 
 
+@requires_network
 def test_tt_boot_fs_gen_yaml(tmp_path: Path):
     """
     Compares boot filesystem YAML generated from a devicetree to the existing hardcoded YAML files.
