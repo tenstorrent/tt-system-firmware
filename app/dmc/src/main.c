@@ -33,6 +33,8 @@
 #include <tenstorrent/log_backend_ringbuf.h>
 #include <tenstorrent/tt_smbus_regs.h>
 
+#include "board_power.h"
+
 #define RESET_UNIT_ARC_PC_CORE_0 0x80030C00
 
 #define INITIAL_FAN_SPEED 35
@@ -288,6 +290,8 @@ void process_cm2dm_message(struct bh_chip *chip)
 		}
 	}
 }
+
+static struct ina228_energy_state ina228_energy_state;
 
 static void board_power_update_sensor(const struct device *sensor)
 {
@@ -566,7 +570,21 @@ static void board_power_update(void)
 	if (pmbus_sensor != NULL) {
 		board_power_update_sensor(pmbus_sensor);
 	} else if (IS_ENABLED(CONFIG_INA228)) {
-		board_power_update_sensor(ina228);
+		uint16_t power;
+		int ret = ina228_read_average_power(ina228, &ina228_energy_state, &power);
+
+		if (ret == -EIO) {
+			LOG_ERR("Failed to read board input energy");
+		}
+
+		/* With no new average this tick, send nothing: the SMCs keep their last value */
+		if (ret != 0) {
+			return;
+		}
+
+		ARRAY_FOR_EACH_BH_CHIP(chip) {
+			bh_chip_set_input_power(chip, power);
+		}
 	}
 }
 
