@@ -853,6 +853,9 @@ def open_target_session(workdir: Path, adapter_id: str):
     """pyocd session on the DMC with the SPI1 FLM user script loaded, so
     reads at 0x0.. go to the external SPI flash and reads at 0x0800_0000..
     go to the DMC's own internal flash."""
+    scripts_dir = str(res_paths()["scripts"])
+    if scripts_dir not in sys.path:
+        sys.path.append(scripts_dir)
     import pyocd_utils  # vendored
 
     load_pack_targets()
