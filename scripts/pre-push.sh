@@ -15,22 +15,5 @@ done
 
 echo "## Running compliance checks on commits. To skip these checks, run git push --no-verify ##"
 
-# Git worktrees set GIT_DIR to .git/worktrees/<name>. West then treats this
-# checkout as a new workspace and fails importing zephyr/west.yml.
-unset GIT_DIR GIT_WORK_TREE
-
-if [ -z "${ZEPHYR_BASE}" ]; then
-	zep_base=$(west list -f "{abspath}" zephyr)
-	echo "ZEPHYR_BASE not set, using $zep_base"
-	export ZEPHYR_BASE="${zep_base}"
-else
-	zep_base="${ZEPHYR_BASE}"
-fi
-
-manifest_base=$(west list -f "{abspath}" manifest)
-
-$manifest_base/scripts/check_sysfw_compliance.py \
-	-no /dev/null \
-	-c main..$HEAD
-
-$manifest_base/scripts/check-copyright.py
+manifest_base=$(git rev-parse --show-toplevel)
+exec "$manifest_base/scripts/check_sysfw_compliance.py"

@@ -102,8 +102,8 @@ jobs:
           fi
           # FIXME: why do i need to reinstall packages here?
           pip install dotenv jsonschema
-          ./scripts/check_sysfw_compliance.py --annotate $excludes \
-            -c origin/${BASE_REF}..
+          ./scripts/check_sysfw_compliance.py --skip-copyright \
+            --base origin/${BASE_REF} -- --annotate $excludes
 
       - name: upload-results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
