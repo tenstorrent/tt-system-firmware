@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Tenstorrent AI ULC
 # SPDX-License-Identifier: Apache-2.0
 
-if BOARD_TT_QSR1A1
+if BOARD_TT_QSR1A1 && !BOARD_TT_QSR1A1_STM32U375XX
 
 config SYS_CLOCK_TICKS_PER_SEC
 	default 1000
@@ -24,4 +24,25 @@ endchoice
 
 endif
 
-endif # BOARD_TT_QSR1A1
+endif # BOARD_TT_QSR1A1 && !BOARD_TT_QSR1A1_STM32U375XX
+
+if BOARD_TT_QSR1A1_STM32U375XX
+
+config SYS_CLOCK_TICKS_PER_SEC
+	default 1000
+
+# The DMC I2C devices sit behind a TCA9546A-style switch: start the switch after its bus (at
+# I2C_INIT_PRIORITY), its channels after the switch and the GPIO expanders after their channel.
+config I2C_TCA954X_ROOT_INIT_PRIO
+	default 51
+
+config I2C_TCA954X_CHANNEL_INIT_PRIO
+	default 52
+
+config GPIO_PCA_SERIES_INIT_PRIORITY
+	default 53
+
+config GPIO_TCA6424A_INIT_PRIORITY
+	default 53
+
+endif # BOARD_TT_QSR1A1_STM32U375XX
