@@ -2,11 +2,9 @@
 # Copyright (c) 2026 Tenstorrent AI ULC
 # SPDX-License-Identifier: Apache-2.0
 #
-# Build the single-file orion-slt-dmc-recover binary with PyInstaller.
-#
-# The resulting binary runs on any x86_64 Linux with glibc >= the build host's.
-# For a release use ./build-ubuntu2004.sh, which runs this script in an Ubuntu
-# 20.04 container (glibc 2.31); running it directly on 22.04 needs glibc 2.35.
+# Build the single-file orion-slt-dmc-recover binary with PyInstaller inside an
+# Ubuntu 20.04 container so the binary runs on glibc >= 2.31 (Ubuntu 20.04+).
+# Needs docker. No USB device is passed in, so the smoke tests never touch a board.
 #
 # Usage:  ./build.sh            # build into ./dist/orion-slt-dmc-recover
 #         ./build.sh --no-test  # skip the smoke tests
@@ -14,6 +12,14 @@
 # Run ./fetch-inputs.sh first to populate vendor/.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -z "${IN_BUILD_CONTAINER:-}" ]; then
+  IMAGE="orion-slt-dmc-recover-build:ubuntu2004"
+  docker build -t "$IMAGE" - < "$HERE/Dockerfile.ubuntu2004"
+  exec docker run --rm --user "$(id -u):$(id -g)" --hostname "$(hostname)" \
+    -e IN_BUILD_CONTAINER=1 -v "$HERE:/src" "$IMAGE" ./build.sh "$@"
+fi
+
 cd "$HERE"
 
 PYTHON="${PYTHON:-python3}"

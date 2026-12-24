@@ -21,12 +21,10 @@ On top of `recover-blackhole.py` it adds:
 
 ```bash
 ./fetch-inputs.sh       # download the pinned inputs into vendor/
-./build-ubuntu2004.sh   # build in an Ubuntu 20.04 container (needs docker)
+./build.sh              # build in an Ubuntu 20.04 container (needs docker)
 ```
 
-The result is `dist/orion-slt-dmc-recover`. Running `./build.sh` directly also
-works, with Python 3.10 or newer, but the executable then needs at least the
-build host's glibc.
+The result is `dist/orion-slt-dmc-recover`.
 
 `fetch-inputs.sh` takes the recovery scripts from this repository at the
 v19.17.3 tag, not from the working tree, so that they match the bundle. It
