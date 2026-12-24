@@ -38,6 +38,10 @@ class FakeFlash:
         self.fail_after, self.corrupt = fail_after, corrupt
         self.halted = False
         self.booted = 0
+        self.regs = {}
+        self.pgood_falls = 0  # number of coming ASIC boots that lose PGOOD
+        self.power_cycles = 0
+        self.boot_asic()
         self.board = types.SimpleNamespace(target=self)
         self.memory_map = self
 
@@ -46,10 +50,46 @@ class FakeFlash:
 
     def reset_and_halt(self):
         self.halted = True
+        self.in_reset = True
+        self.regs = {}  # GPIO clocks off
+
+    def halt(self):
+        self.halted = True
 
     def resume(self):
         self.halted = False
-        self.booted += 1
+        if self.in_reset:
+            self.booted += 1
+            self.boot_asic()
+
+    # -- DMC firmware, PGOOD (PC14) and the power reset (PD1) ----------------
+    def boot_asic(self):
+        self.in_reset = False
+        self.regs = {
+            t.RCC_IOPENR: 0xF,
+            t.GPIOC: 0x43FF7FFF,
+            t.GPIOD: 0xFFFFFF5F,
+        }
+        self.pgood = self.pgood_falls <= 0
+        self.pgood_falls -= 1
+
+    def read32(self, addr):
+        if addr == t.GPIOC + t.GPIO_IDR:
+            return self.pgood << t.PGOOD_PIN
+        return self.regs.get(addr, 0)
+
+    def write32(self, addr, value):
+        assert self.halted
+        before = self.regs.get(addr, 0)
+        self.regs[addr] = value
+        if addr == t.GPIOD:
+            assert (value ^ before) & ~0xC == 0  # other pins are left alone
+            if value & 0xC == 0x4:
+                assert self.regs[t.GPIOD + t.GPIO_BSRR] == 1 << 17
+                self.pgood = False
+            elif before & 0xC == 0x4:
+                self.power_cycles += 1
+                self.boot_asic()
 
     def get_region_for_address(self, addr):
         size = t.DMC_SECTOR if addr >= t.DMC_FLASH_BASE else t.SPI_SECTOR
@@ -137,6 +177,7 @@ class WriteImage(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(dir=self.root))
+        self.rescan = mock.Mock()
 
     def table_for(self, board_id):
         import read_only_pb2
@@ -167,6 +208,10 @@ class WriteImage(unittest.TestCase):
             mock.patch.object(t, "select_probe", lambda _: ("FAKE", t.EXIT_OK)),
             mock.patch.object(t, "open_target_session", lambda *_: flash),
             mock.patch.object(t, "setup_logging", lambda o, _: self.mklog(o)),
+            mock.patch.object(t, "PGOOD_WATCH", 0.02),
+            mock.patch.object(t, "POWERRESET_LOW", 0),
+            mock.patch.object(t, "PGOOD_RISE_TIMEOUT", 0.02),
+            mock.patch("pcie_utils.rescan_pcie", self.rescan),
             mock.patch("pyocd.flash.eraser.FlashEraser", FakeEraser),
             mock.patch("pyocd.flash.loader.FlashLoader", FakeLoader),
             contextlib.redirect_stdout(io.StringIO()),
@@ -313,6 +358,50 @@ class WriteImage(unittest.TestCase):
         a = t.build_parser().parse_args(["--restore", str(run)])
         with self.assertRaisesRegex(ValueError, "overwrite"):
             t.load_source(a, run, self.end)
+
+    # -- PGOOD ---------------------------------------------------------------
+    def test_pgood_ok_is_left_alone(self):
+        flash = FakeFlash(self.new)
+        with self.assertLogs(t.log, "INFO") as logs:
+            rc, out = self.run_tool(flash, "--downgrade", "--dry-run")
+        self.assertNotIn("PGOOD", "\n".join(logs.output))
+        self.assertEqual((rc, flash.power_cycles), (t.EXIT_OK, 0))
+        self.assertNotIn("pgood", t.read_state(out / "work"))
+        self.rescan.assert_not_called()
+
+    def test_pgood_is_recovered_and_reported(self):
+        for falls in (1, 2):
+            with self.subTest(falls=falls):
+                self.rescan.reset_mock()
+                flash = FakeFlash(self.new)
+                flash.pgood_falls = falls
+                with self.assertLogs(t.log, "WARNING") as logs:
+                    rc, _ = self.run_tool(flash, "--downgrade", "--dry-run")
+                self.assertEqual((rc, flash.power_cycles), (t.EXIT_OK, falls))
+                self.assertTrue(flash.pgood)
+                self.assertEqual(flash.regs[t.GPIOD], 0xFFFFFF5F)  # PD1 released
+                self.rescan.assert_called_once()
+                text = "\n".join(logs.output)
+                self.assertIn("PGOOD WENT LOW DURING THIS RUN", text)
+                self.assertIn(f"{falls} power cycle(s), PGOOD came back", text)
+
+    def test_pgood_that_stays_low_is_reported(self):
+        flash = FakeFlash(self.new)
+        flash.pgood_falls = 99
+        with self.assertLogs(t.log, "WARNING") as logs:
+            rc, _ = self.run_tool(flash, "--downgrade")
+        self.assertEqual(rc, t.EXIT_OK)  # the flash is still written and verified
+        self.assert_flash(flash, self.old)
+        self.assertEqual(flash.power_cycles, 2 * t.PGOOD_ATTEMPTS)
+        self.assertIn("THE ASIC HAS NO POWER", "\n".join(logs.output))
+
+    def test_pgood_pin_that_is_not_set_up_is_not_low(self):
+        flash = FakeFlash(self.new)
+        flash.pgood = False
+        flash.regs[t.GPIOC] = 0xFFFFFFFF  # analog, as after a reset
+        self.assertIsNone(t.watch_pgood(flash, 0.06))
+        flash.regs = {}  # GPIO clocks off
+        self.assertIsNone(t.watch_pgood(flash, 0.06))
 
     # -- failures ------------------------------------------------------------
     def test_interrupted_write_can_be_finished(self):

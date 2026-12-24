@@ -14,6 +14,7 @@ On top of `recover-blackhole.py` it adds:
 - a backup of the DMC flash and the SPI boot filesystem before erasing
 - a readback and verify of both flashes after programming
 - a PCIe check that rescans a card which is present but not responding
+- a PGOOD check that power cycles the ASIC if it lost power after a DMC reset
 - a hard timeout on every step that talks to the board, and distinct exit codes
 - a downgrade to the original Orion SLT firmware, and a restore from a backup
 
@@ -93,6 +94,26 @@ The DMFW update resets the card, which can leave it listed on PCIe but not
 responding. The tool rescans it after 10 seconds. If `recover-blackhole.py` still
 prints `Card did not recover successfully, try a reboot?`, the tool carries on to
 verify the flash and then checks PCIe again.
+
+### PGOOD recovery
+
+Resetting the DMC also resets the ASIC. On Orion SLT, PGOOD sometimes falls about
+0.5 s into the ASIC boot and stays low (20 of 665 resets on one board with
+v19.17.3). The cause is not known yet. The DMC then keeps the ASIC in reset, and
+the card stays off PCIe however often the bus is rescanned.
+
+The tool checks PGOOD (DMC pin PC14) after every DMC reset it does, and whenever
+the card does not respond on PCIe. If PGOOD is low it pulls the power reset (PD1)
+low for 0.5 s, waits for PGOOD and rescans PCIe, up to 3 times.
+
+When this happens, a banner marked with `!!` is printed at that point and again as
+the last thing in the log, with the stage, the time and the result. The same data
+is in `work/state.json` under `pgood`. The exit code does not change, so look for
+the banner to count how often it happens:
+
+```bash
+grep -l "PGOOD WENT LOW" */orion-slt-dmc-recover.log
+```
 
 ## Downgrade and restore
 

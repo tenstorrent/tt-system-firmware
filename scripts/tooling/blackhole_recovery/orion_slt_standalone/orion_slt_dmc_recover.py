@@ -25,6 +25,9 @@ What it does, in order:
 bundled old firmware, or an earlier backup) and compare the readback before the
 board is allowed to boot. See "Downgrade and restore" in README.md.
 
+If the ASIC loses PGOOD after a DMC reset, the tool power cycles the ASIC and
+says so in a banner at the end of the run. See "PGOOD recovery" in README.md.
+
 Every on-target step runs in a child process with a hard timeout, so a hung
 probe or flash loader cannot wedge the station forever.
 
@@ -132,6 +135,21 @@ TIMEOUTS = {
     "verify": 1200,
     "pcie": 120,
 }
+
+# DMC registers and pins for the PGOOD check (see tt_blackhole_dmc.dtsi)
+RCC_IOPENR = 0x40021034  # GPIO port clock enables: bit 2 = C, bit 3 = D
+GPIOC = 0x50000800
+GPIOD = 0x50000C00
+GPIO_MODER, GPIO_IDR, GPIO_BSRR = 0x00, 0x10, 0x18
+PGOOD_PIN = 14  # PC14, input
+POWERRESET_PIN = 1  # PD1, active low, not used by the DMC firmware
+
+PGOOD_ATTEMPTS = 3
+# PGOOD has been seen to fall about 1.4 s after the DMC starts
+PGOOD_WATCH = 3.0
+POWERRESET_LOW = 0.5
+PGOOD_RISE_TIMEOUT = 2.0  # it normally rises within 50 ms
+ALERT = "!!"  # run_stage() logs stage output that starts with this as a warning
 
 log = logging.getLogger(TOOL_NAME)
 
@@ -657,6 +675,7 @@ def prepare_workdir(outdir: Path, board_id: int):
     workdir = outdir / "work"
     bdir = workdir / "bundle"
     bdir.mkdir(parents=True, exist_ok=True)
+    (workdir / "state.json").unlink(missing_ok=True)
     with tarfile.open(rp["bundle"], "r:gz") as tar:
         tar.extractall(path=bdir, filter="data")
     rev = (
@@ -786,6 +805,12 @@ def run_stage(name, args_list, timeout, logfile: Path):
         start_new_session=True,
     )
 
+    def emit(raw):
+        line = raw.decode(errors="replace").rstrip()
+        if line.strip():
+            level = logging.WARNING if line.startswith(ALERT) else logging.INFO
+            log.log(level, "[%s] %s", name, line)
+
     def pump():
         buf = b""
         while True:
@@ -802,10 +827,8 @@ def run_stage(name, args_list, timeout, logfile: Path):
                 if not m:
                     break
                 line, buf = buf[: m.start()], buf[m.end() :]
-                if line.strip():
-                    log.info("[%s] %s", name, line.decode(errors="replace").rstrip())
-        if buf.strip():
-            log.info("[%s] %s", name, buf.decode(errors="replace").rstrip())
+                emit(line)
+        emit(buf)
 
     t = threading.Thread(target=pump, daemon=True)
     t.start()
@@ -849,10 +872,11 @@ def mark_state(workdir: Path, key: str):
 # ----------------------------------------------------------------------------
 # Stages (run in a child process)
 # ----------------------------------------------------------------------------
-def open_target_session(workdir: Path, adapter_id: str):
+def open_target_session(workdir: Path, adapter_id: str, connect_mode="halt"):
     """pyocd session on the DMC with the SPI1 FLM user script loaded, so
     reads at 0x0.. go to the external SPI flash and reads at 0x0800_0000..
-    go to the DMC's own internal flash."""
+    go to the DMC's own internal flash. connect_mode "attach" leaves the DMC
+    running."""
     scripts_dir = str(res_paths()["scripts"])
     if scripts_dir not in sys.path:
         sys.path.append(scripts_dir)
@@ -861,8 +885,160 @@ def open_target_session(workdir: Path, adapter_id: str):
     load_pack_targets()
     cfg = workdir / "bundle" / "pyocd_config_spi1.py"
     session = pyocd_utils.get_session(cfg, adapter_id, True, None)
+    session.options.set("connect_mode", connect_mode)
     session.open()
     return session
+
+
+# ----------------------------------------------------------------------------
+# PGOOD check and recovery
+#
+# Resetting the DMC also resets the ASIC, and now and then PGOOD falls while the
+# ASIC boots and stays low. The DMC firmware then holds the ASIC in reset, or
+# waits for PGOOD forever if it starts with PGOOD low, so the card is gone until
+# its power sequence is restarted through PD1.
+# ----------------------------------------------------------------------------
+def read_pgood(target):
+    """True/False, or None while the DMC firmware has not set the pin up (it
+    would read as low then)."""
+    if not target.read32(RCC_IOPENR) & (1 << 2):
+        return None
+    if (target.read32(GPIOC + GPIO_MODER) >> (2 * PGOOD_PIN)) & 3:
+        return None
+    return bool(target.read32(GPIOC + GPIO_IDR) & (1 << PGOOD_PIN))
+
+
+def watch_pgood(target, seconds):
+    """False as soon as PGOOD has been low for 50 ms, else its last state."""
+    end, low_since = time.time() + seconds, None
+    while True:
+        state, now = read_pgood(target), time.time()
+        if state is not False:
+            low_since = None
+        elif low_since is None:
+            low_since = now
+        elif now - low_since >= 0.05:
+            return False
+        if now >= end and low_since is None:
+            return state
+        time.sleep(0.005)
+
+
+def set_powerreset(target, low: bool):
+    """Drive PD1 low, or put it back to its reset state (analog, not driven).
+    The DMC is halted meanwhile because its firmware also changes these registers."""
+    shift = 2 * POWERRESET_PIN
+    target.halt()
+    try:
+        target.write32(RCC_IOPENR, target.read32(RCC_IOPENR) | (1 << 3))
+        target.write32(GPIOD + GPIO_BSRR, 1 << (POWERRESET_PIN + 16))
+        moder = target.read32(GPIOD + GPIO_MODER) & ~(3 << shift)
+        target.write32(GPIOD + GPIO_MODER, moder | ((1 if low else 3) << shift))
+    finally:
+        target.resume()
+
+
+def alert(*lines):
+    print("\n".join([ALERT * 36, *(f"{ALERT} {x}" for x in lines), ALERT * 36]))
+
+
+def recover_pgood(target, workdir: Path, stage: str, watch: float) -> bool:
+    """Watch PGOOD, and power cycle the ASIC if it is low. True if it was power
+    cycled and PGOOD is back, in which case PCIe needs a rescan. Never raises:
+    the flash result matters more than this."""
+    event = None
+    try:
+        state = watch_pgood(target, watch)
+        if state is None:
+            print("PGOOD not checked: the DMC firmware has not set up the pin")
+        if state is not False:
+            return False
+        event = {"stage": stage, "time": time.time(), "cycles": 0, "ok": False}
+        while event["cycles"] < PGOOD_ATTEMPTS:
+            event["cycles"] += 1
+            record_pgood(workdir, event)
+            alert(
+                "PGOOD IS LOW: the ASIC has lost power and is off PCIe.",
+                f"POWER CYCLING THE ASIC through PD1 (try {event['cycles']} of {PGOOD_ATTEMPTS})",
+            )
+            try:
+                set_powerreset(target, True)
+                time.sleep(POWERRESET_LOW)
+            finally:
+                set_powerreset(target, False)
+            end = time.time() + PGOOD_RISE_TIMEOUT
+            while not read_pgood(target) and time.time() < end:
+                time.sleep(0.005)
+            # The ASIC boots again now, which can fail in the same way
+            if watch_pgood(target, PGOOD_WATCH):
+                event["ok"] = True
+                record_pgood(workdir, event)
+                alert("PGOOD IS BACK after the power cycle.")
+                return True
+        alert("PGOOD IS STILL LOW. Power-cycle the station.")
+    except Exception as e:
+        if event:
+            alert(f"PGOOD recovery failed: {e!r}. Power-cycle the station.")
+        else:
+            print(f"PGOOD not checked: {e!r}")
+    return False
+
+
+def check_pgood(workdir: Path, adapter_id: str, stage: str) -> bool:
+    """recover_pgood() for a card that is not responding, without a DMC reset."""
+    try:
+        session = open_target_session(workdir, adapter_id, "attach")
+    except Exception as e:
+        print(f"PGOOD not checked: {e!r}")
+        return False
+    try:
+        return recover_pgood(session.board.target, workdir, stage, 0.2)
+    finally:
+        session.close()
+
+
+def restart_dmc(target, workdir: Path, stage: str):
+    """Reset the DMC, let it run, and make sure the ASIC kept its power."""
+    target.reset_and_halt()
+    target.resume()
+    if recover_pgood(target, workdir, stage, PGOOD_WATCH):
+        load_upstream(workdir)
+        import pcie_utils
+
+        try:
+            print("PCIe: removing and rescanning after the power cycle")
+            pcie_utils.rescan_pcie()
+        except Exception as e:
+            print(f"PCIe: rescan failed ({e})")
+
+
+def record_pgood(workdir: Path, event: dict):
+    """Add event to state.json, or update it if it is already there."""
+    st = read_state(workdir)
+    events = [e for e in st.get("pgood", []) if e["time"] != event["time"]]
+    st["pgood"] = events + [event]
+    (workdir / "state.json").write_text(json.dumps(st, indent=1))
+
+
+def report_pgood(workdir: Path):
+    """Last thing in the log: did this run have to power cycle the ASIC?"""
+    events = read_state(workdir).get("pgood", [])
+    if not events:
+        return
+    lines = ["PGOOD WENT LOW DURING THIS RUN, and the tool power cycled the ASIC:"]
+    for e in events:
+        at = datetime.datetime.fromtimestamp(e["time"]).strftime("%H:%M:%S")
+        result = "PGOOD came back" if e["ok"] else "PGOOD DID NOT COME BACK"
+        lines.append(
+            f"  {at} {e['stage']} stage: {e['cycles']} power cycle(s), {result}"
+        )
+    if events[-1]["ok"]:
+        lines.append("The board has power again. The flash result above still stands.")
+    else:
+        lines.append("THE ASIC HAS NO POWER. Power-cycle the station.")
+    lines.append('See "PGOOD recovery" in README.md.')
+    for line in [ALERT * 36, *(f"{ALERT} {x}" for x in lines), ALERT * 36]:
+        log.warning("%s", line)
 
 
 def read_block(target, addr, size, label):
@@ -881,11 +1057,11 @@ def read_block(target, addr, size, label):
 
 
 def dump_flashes(
-    workdir: Path, adapter_id: str, dest: Path, spi_size: int, extras: bool = False
+    workdir: Path, a, dest: Path, spi_size: int, extras: bool = False
 ) -> FlashImage:
     """Halt the DMC, read SPI + DMC flash to files, then reset and resume. With
     extras, also read boot fs entries that lie beyond spi_size."""
-    session = open_target_session(workdir, adapter_id)
+    session = open_target_session(workdir, a.adapter_id)
     try:
         target = session.board.target
         # Halt so DMFW is not driving the shared SPI bus while the FLM reads it
@@ -902,8 +1078,7 @@ def dump_flashes(
                 spi[lo] = read_block(target, lo, hi - lo, f"SPI at {lo:#x}")
         img = FlashImage(dmc, spi)
         save_image(dest, img)
-        target.reset_and_halt()
-        target.resume()
+        restart_dmc(target, workdir, a._stage)
     finally:
         session.close()
     return img
@@ -914,7 +1089,7 @@ def stage_backup(a):
     tbf = _tt_boot_fs(workdir)
     exp = expected_summary(workdir / "expected" / "tt_boot_fs_recovery.hex", tbf)
     dest = workdir.parent / "backup"
-    img = dump_flashes(workdir, a.adapter_id, dest, exp["spi_end"], extras=True)
+    img = dump_flashes(workdir, a, dest, exp["spi_end"], extras=True)
     print(f"Backup written to {dest}")
     print(
         f"  DMC flash  : {len(img.dmc):#x} bytes, {describe_dmc(analyze_dmc(img.dmc))}"
@@ -981,8 +1156,7 @@ def stage_write(a):
             return STAGE_VERIFY_READBACK_FAILED
         ok = compare_images(img, got)
         print("VERIFY RESULT:", "PASS" if ok else "FAIL")
-        target.reset_and_halt()
-        target.resume()
+        restart_dmc(target, workdir, a._stage)
         return STAGE_OK if ok else STAGE_VERIFY_MISMATCH
     finally:
         session.close()
@@ -1045,16 +1219,19 @@ def stage_recover(a):
     # Upstream only rescans while the card is not listed. The DMFW update resets
     # the card after upstream's first rescan, which leaves it listed but not
     # responding until the next one, so ask for a rescan in that case too. If
-    # upstream drops cards_on_bus, this raises here, before the erase.
+    # upstream drops cards_on_bus, this raises here, before the erase. A rescan
+    # does not help if the ASIC lost PGOOD, so check that first.
     upstream_on_bus = rb.cards_on_bus
 
     def cards_on_bus(board_config):
         nonlocal last_rescan
         if not upstream_on_bus(board_config):
+            check_pgood(workdir, a.adapter_id, a._stage)
             last_rescan = time.time()
             return False
         if time.time() - last_rescan < RESCAN_AFTER:
             return True
+        check_pgood(workdir, a.adapter_id, a._stage)
         print("Card is listed but not responding, removing and rescanning")
         last_rescan = time.time()
         return False
@@ -1099,7 +1276,7 @@ def stage_verify(a):
     exp = expected_summary(workdir / "expected" / "tt_boot_fs_recovery.hex", tbf)
     dest = workdir.parent / "readback"
     try:
-        img = dump_flashes(workdir, a.adapter_id, dest, exp["spi_end"])
+        img = dump_flashes(workdir, a, dest, exp["spi_end"])
     except Exception as e:
         print(f"readback failed: {e!r}")
         return STAGE_VERIFY_READBACK_FAILED
@@ -1203,6 +1380,7 @@ def stage_pcie(a):
         # remove+rescan PCIe and verify the device re-enumerates.
         while time.time() < deadline:
             try:
+                check_pgood(workdir, a.adapter_id, a._stage)
                 print("PCIe: removing and rescanning for old firmware")
                 pcie_utils.rescan_pcie()
                 time.sleep(2)
@@ -1225,6 +1403,7 @@ def stage_pcie(a):
         try:
             missing = not Path("/dev/tenstorrent/0").exists()
             if missing or time.time() >= next_rescan:
+                check_pgood(workdir, a.adapter_id, a._stage)
                 print(
                     f"PCIe: card {'missing' if missing else 'not responding'}, removing and rescanning"
                 )
@@ -1549,6 +1728,18 @@ def main(argv=None):
     except Exception as e:
         log.exception("Preparation failed: %s", e)
         return EXIT_PREFLASH_FAILED
+    try:
+        return update_board(
+            a, outdir, workdir, exp, board_id, explicit_id, timeouts, logfile
+        )
+    finally:
+        report_pgood(workdir)
+
+
+def update_board(
+    a, outdir: Path, workdir: Path, exp, board_id, explicit_id, timeouts, logfile
+) -> int:
+    """Steps 2-6 of main(). Returns the exit code."""
     try:
         source = load_source(a, outdir, exp["spi_end"])
     except (OSError, ValueError) as e:
