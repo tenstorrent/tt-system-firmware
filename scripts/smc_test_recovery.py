@@ -9,9 +9,13 @@ to be run as part of a test framework's post-test hook. It dumps SMC state data,
 reads DMC logs, and resets the SMC. The script requires that the SMC be
 accessible over PCIe, but does not require that the application firmware be in a
 good state.
+
+Twister runs its failure script without arguments, so the ASIC ID can also be
+set with the ASIC_ID environment variable.
 """
 
 import argparse
+import os
 
 import dump_smc_state
 import dmc_reset
@@ -29,8 +33,8 @@ def parse_args():
     parser.add_argument(
         "--asic-id",
         type=int,
-        default=0,
-        help="ASIC ID of the target device (default: 0)",
+        default=os.environ.get("ASIC_ID") or "0",
+        help="ASIC ID of the target device (default: $ASIC_ID, or 0 if unset)",
     )
     return parser.parse_args()
 

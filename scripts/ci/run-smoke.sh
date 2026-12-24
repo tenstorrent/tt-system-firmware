@@ -77,7 +77,7 @@ if [[ "$TEST_SET" == *"smc"* ]]; then
 		--device-serial-pty "$TT_Z_P_ROOT/scripts/smc_console.py -d $CONSOLE_DEV" \
 		--failure-script "$TT_Z_P_ROOT/scripts/smc_test_recovery.py" \
 		--flash-before \
-		--west-flash="--no-prompt" \
+		--west-flash="--no-prompt,--asic-id=$ASIC_ID" \
 		--west-runner tt_bootstrap \
 		--device-flash-timeout 120 \
 		--overflow-as-errors \
