@@ -44,6 +44,7 @@ if [[ "$TEST_SET" == *"e2e-flash"* ]]; then
 		--device-testing -c \
 		--device-flash-timeout 240 \
 		--pytest-args=--flash-timeout=240 \
+		--pytest-args=--asic-id="$ASIC_ID" \
 		--device-serial-pty "$TT_Z_P_ROOT/scripts/smc_console.py -d $CONSOLE_DEV -p" \
 		--flash-before \
 		--outdir $ZEPHYR_BASE/twister-e2e-flash \
