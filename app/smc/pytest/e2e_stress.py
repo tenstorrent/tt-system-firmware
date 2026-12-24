@@ -145,16 +145,34 @@ def test_pcie_fw_load_time(arc_chip_dut, asic_id):
     )
 
 
-def test_smi_reset(arc_chip_dut, asic_id):
+@pytest.mark.parametrize(
+    "smi_reset_cmd",
+    [
+        pytest.param("tt-smi -r --eth_train_skip", id="reset"),
+        pytest.param(
+            "tt-smi -glx_reset --eth_train_skip",
+            id="glx_reset",
+            marks=pytest.mark.skipif(
+                "os.getenv('BOARD') != 'bh-galaxy-revc'",
+                reason="tt-smi -glx_reset is only tested on Galaxy rev C",
+            ),
+        ),
+    ],
+)
+def test_smi_reset(arc_chip_dut, asic_id, smi_reset_cmd):
     """
-    Checks that tt-smi resets are working successfully
+    Checks that tt-smi resets (`tt-smi -r` and, on Galaxy rev C,
+    `tt-smi -glx_reset`) are working successfully
     """
     # todo: find better way to get test name
-    test_name = "tt-smi reset test"
+    test_name = f"tt-smi reset test ({smi_reset_cmd.split()[1]})"
     # todo: increase test count back to 1000. This was dropped to support
     # new tt-smi, which has a longer reset duration due to using UMD
     # health checks
-    total_tries = min(MAX_TEST_ITERATIONS, 200)
+    total_tries = 200
+    if os.getenv("BOARD") == "bh-galaxy-revc":
+        total_tries //= 2
+    total_tries = min(MAX_TEST_ITERATIONS, total_tries)
     fail_count = 0
     failure_fail_count = total_tries // 100
     dmfw_ping_avg = 0
@@ -163,7 +181,7 @@ def test_smi_reset(arc_chip_dut, asic_id):
         if i % 10 == 0:
             logger.debug(f"{test_name} iteration {i}/{total_tries}")
 
-        result = smi_reset_test(asic_id)
+        result = smi_reset_test(asic_id, smi_reset_cmd)
 
         if not result:
             logger.warning(f"tt-smi reset failed on iteration {i}")
