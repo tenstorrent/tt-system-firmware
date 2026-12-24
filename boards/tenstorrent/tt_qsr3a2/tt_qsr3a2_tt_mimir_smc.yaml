@@ -1,0 +1,14 @@
+identifier: tt_qsr3a2/tt_mimir/smc
+name: Tenstorrent Quasar 3 A2 Mimir SMC
+type: mcu
+arch: riscv
+toolchain:
+  - zephyr
+ram: 1048576
+testing:
+  ignore_tags:
+    - net
+    - bluetooth
+supported:
+  - gpio
+vendor: tenstorrent
