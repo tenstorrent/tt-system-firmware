@@ -96,7 +96,7 @@ rescans the card.
 ## Downgrade and restore
 
 > [!WARNING]
-> Neither has been tried on hardware yet, only against a simulated flash.
+> Both have only been tried on one board so far.
 
 ```bash
 sudo ./dist/orion-slt-dmc-recover --downgrade           # old firmware (BMFW 0.3.1)
@@ -113,8 +113,9 @@ finish it with `--restore <out-dir>/image`.
 The old firmware expects the table at 0xfff000, outside `image.bin`, so
 the tool copies it there. Pass `--pcb-id` or `--board-id` to write a new table
 instead. This is required with `--skip-backup`, or if the board has no valid
-table. The PCIe check is skipped; power-cycle the station and check with
-`lspci -d 1e52:`.
+table. PCIe is rescanned to check that the device re-enumerates, while the
+ARC/DMC ping is skipped (old firmware does not support it). The same applies to
+`--restore` if the backup contains the old firmware.
 
 `--restore` writes back the backed up regions, including the read-only table. It
 refuses a backup that is damaged, blank or not from an Orion SLT, and one from a

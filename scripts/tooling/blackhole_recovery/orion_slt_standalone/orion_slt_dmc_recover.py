@@ -1172,6 +1172,25 @@ def stage_pcie(a):
 
     expected = int(a.board_id, 0)
     deadline = time.time() + TIMEOUTS["pcie"] * 0.8
+    if a.downgrade:
+        # Old firmware does not support ping_dmc / new telemetry, so only
+        # remove+rescan PCIe and verify the device re-enumerates.
+        while time.time() < deadline:
+            try:
+                print("PCIe: removing and rescanning for old firmware")
+                pcie_utils.rescan_pcie()
+                time.sleep(2)
+                if Path("/dev/tenstorrent/0").exists():
+                    print(
+                        "PCIe: card re-enumerated (ARC/DMC ping skipped for old firmware)"
+                    )
+                    return STAGE_OK
+            except Exception as e:
+                print(f"PCIe: rescan failed ({e})")
+            time.sleep(3)
+        print("PCIe: card did not re-enumerate in time")
+        return 1
+
     # The verify stage resets the board, so the card can still be listed but
     # read as all 0xFF until it is removed and rescanned. Leave time between
     # rescans for the link to train.
@@ -1301,13 +1320,13 @@ def write_image(a, outdir: Path, workdir: Path, stage_args, timeouts, logfile) -
         log.error("Failed before the erase step; flash was NOT touched.")
         return EXIT_TIMEOUT if to else EXIT_PREFLASH_FAILED
 
-    if a.downgrade:
-        log.info(
-            "The PCIe check does not support the old firmware. Power-cycle the "
-            "station and check with: lspci -d 1e52:"
-        )
-    elif not a.skip_pcie_check:
-        rc, _ = run_stage("pcie", stage_args, timeouts["pcie"], logfile)
+    if not a.skip_pcie_check:
+        # The old firmware has no DMFW slot and cannot answer the DMC ping. A
+        # restored backup can be old firmware too, so go by the image.
+        dmc = load_image(outdir / "image").dmc
+        old_fw = not analyze_dmc(dmc)["dmfw_slot_header"]
+        pcie_args = list(stage_args) + (["--downgrade"] if old_fw else [])
+        rc, _ = run_stage("pcie", pcie_args, timeouts["pcie"], logfile)
         if rc != STAGE_OK:
             log.warning(
                 "Flash verified OK, but the card did not re-enumerate cleanly on PCIe. "
