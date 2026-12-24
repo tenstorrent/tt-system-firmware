@@ -89,9 +89,10 @@ takes about 5 minutes. The log, `backup/` and `readback/` are written to
 | 9 | a step timed out | see the log |
 | 10 | programmed, but the readback failed | unverified, run again |
 
-`recover-blackhole.py` may print `Card did not recover successfully, try a
-reboot?` during a good run. The tool carries on to verify the flash and then
-rescans the card.
+The DMFW update resets the card, which can leave it listed on PCIe but not
+responding. The tool rescans it after 10 seconds. If `recover-blackhole.py` still
+prints `Card did not recover successfully, try a reboot?`, the tool carries on to
+verify the flash and then checks PCIe again.
 
 ## Downgrade and restore
 

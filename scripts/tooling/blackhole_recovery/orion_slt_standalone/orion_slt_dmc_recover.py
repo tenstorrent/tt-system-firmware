@@ -1015,6 +1015,10 @@ def _tt_boot_fs(workdir):
     return tt_boot_fs
 
 
+# Seconds a listed card may stay unresponsive before stage_recover rescans it
+RESCAN_AFTER = 10
+
+
 def stage_recover(a):
     workdir = Path(a._workdir)
     rb = load_upstream(workdir)
@@ -1027,15 +1031,37 @@ def stage_recover(a):
             mark_state(workdir, "erase_done")
             return r
 
+    last_rescan = time.time()
+
     class _Programmer(rb.FileProgrammer):
         def program(self, *args, **kw):
+            nonlocal last_rescan
             mark_state(workdir, "program_started")
             r = super().program(*args, **kw)
             mark_state(workdir, "program_done")
+            last_rescan = time.time()
             return r
+
+    # Upstream only rescans while the card is not listed. The DMFW update resets
+    # the card after upstream's first rescan, which leaves it listed but not
+    # responding until the next one, so ask for a rescan in that case too. If
+    # upstream drops cards_on_bus, this raises here, before the erase.
+    upstream_on_bus = rb.cards_on_bus
+
+    def cards_on_bus(board_config):
+        nonlocal last_rescan
+        if not upstream_on_bus(board_config):
+            last_rescan = time.time()
+            return False
+        if time.time() - last_rescan < RESCAN_AFTER:
+            return True
+        print("Card is listed but not responding, removing and rescanning")
+        last_rescan = time.time()
+        return False
 
     rb.FlashEraser = _Eraser
     rb.FileProgrammer = _Programmer
+    rb.cards_on_bus = cards_on_bus
 
     bundle_tar = str(res_paths()["bundle"])
     sys.argv = [
