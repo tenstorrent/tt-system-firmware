@@ -25,3 +25,6 @@ Successfully flashed tt_boot_fs
 The script will exit once the card is recovered.
 
 The script currently should support `p100a`, `p150a`, `p150b`, and `p150c` cards, and the `galaxy_2` board.
+
+For Orion SLT boards, [`orion_slt_standalone`](orion_slt_standalone/README.md)
+builds a single executable that also backs up and verifies the flash.
