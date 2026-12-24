@@ -199,7 +199,7 @@
 		};
 
 		i3c0: i3c@c0005000 {
-			compatible = "cdns,i3c";
+			compatible = "tenstorrent,grendel-i3c", "cdns,i3c";
 			interrupts = <141 1>;
 			interrupt-parent = <&plic>;
 			reg = <0x0 0xc0005000 0x0 0x1000>;
@@ -209,7 +209,7 @@
 		};
 
 		i3c1: i3c@c0005400 {
-			compatible = "cdns,i3c";
+			compatible = "tenstorrent,grendel-i3c", "cdns,i3c";
 			interrupts = <142 1>;
 			interrupt-parent = <&plic>;
 			reg = <0x0 0xc0005400 0x0 0x1000>;
@@ -219,7 +219,7 @@
 		};
 
 		i3c2: i3c@c0005800 {
-			compatible = "cdns,i3c";
+			compatible = "tenstorrent,grendel-i3c", "cdns,i3c";
 			interrupts = <143 1>;
 			interrupt-parent = <&plic>;
 			reg = <0x0 0xc0005800 0x0 0x1000>;
@@ -229,7 +229,7 @@
 		};
 
 		i3c3: i3c@c0005c00 {
-			compatible = "cdns,i3c";
+			compatible = "tenstorrent,grendel-i3c", "cdns,i3c";
 			interrupts = <144 1>;
 			interrupt-parent = <&plic>;
 			reg = <0x0 0xc0005c00 0x0 0x1000>;
@@ -239,7 +239,7 @@
 		};
 
 		i3c4: i3c@c0006000 {
-			compatible = "cdns,i3c";
+			compatible = "tenstorrent,grendel-i3c", "cdns,i3c";
 			interrupts = <145 1>;
 			interrupt-parent = <&plic>;
 			reg = <0x0 0xc0006000 0x0 0x1000>;
@@ -249,7 +249,7 @@
 		};
 
 		i3c5: i3c@c0006400 {
-			compatible = "cdns,i3c";
+			compatible = "tenstorrent,grendel-i3c", "cdns,i3c";
 			interrupts = <146 1>;
 			interrupt-parent = <&plic>;
 			reg = <0x0 0xc0006400 0x0 0x1000>;
