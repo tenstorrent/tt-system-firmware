@@ -13,9 +13,8 @@
 
 set -e # Exit on error
 
-TT_Z_P_ROOT=$(realpath "$(dirname "$(realpath "$0")")"/../..)
-# Prefer Zephyr base from environment, otherwise use the one in this repo
-ZEPHYR_BASE=${ZEPHYR_BASE:-$(realpath "$TT_Z_P_ROOT"/../zephyr)}
+# shellcheck source=scripts/ci/common.sh
+source "$(dirname "$(realpath "$0")")/common.sh"
 
 function print_help {
 	echo -n "Usage: $(basename "$0") [-p <pcie_index>] [-t test_set] <board_name> -- "
@@ -23,54 +22,9 @@ function print_help {
 	echo "Example: $(basename "$0") -p 0 -t dmc -t smc p150a -- --clobber-output"
 }
 
-if [ $# -lt 1 ]; then
-	print_help
-	exit 1
-fi
-
-ASIC_ID=0
-
-while getopts "p:t:h" opt; do
-	case "$opt" in
-		p) ASIC_ID=$OPTARG ;;
-		t) TEST_SET=$TEST_SET:$OPTARG ;;
-		h) print_help; exit 0 ;;
-		\?) print_help; exit 1 ;;
-	esac
-done
-shift $((OPTIND-1))
-BOARD=$1
-# Remove board argument and --
-if [ $# -gt 1 ]; then
-    shift 2
-else
-    shift
-fi
-
-CONSOLE_DEV="/dev/tenstorrent/$ASIC_ID"
-
-# Export ASIC_ID, BOARD, and console dev as environment variables for use by scripts
-export ASIC_ID
-export CONSOLE_DEV
-export BOARD
-
-if [ -z "$TEST_SET" ]; then
-    TEST_SET=":dmc:smc"
-fi
-
-echo "Using firmware root: $TT_Z_P_ROOT, Zephyr base: $ZEPHYR_BASE"
-echo "Running smoke tests on board: $BOARD, device: $CONSOLE_DEV, test set: ${TEST_SET}"
-if [ $# -ne 0 ]; then
-	echo "Additional twister args: $*"
-fi
-
-# Get SMC and DMC board names
-SMC_BOARD=$("$TT_Z_P_ROOT"/scripts/rev2board.sh "$BOARD" smc)
-DMC_BOARD=$("$TT_Z_P_ROOT"/scripts/rev2board.sh "$BOARD" dmc)
-
-# Start by building tt-fw-terminal, so we can access the device
-echo "Building tt-fw-terminal..."
-make -C "$TT_Z_P_ROOT"/scripts/tooling -j"$(nproc)"
+parse_args "p:t:h" "dmc:smc" "$@"
+print_config "smoke"
+build_console
 
 # Make sure we have STM32 target support
 pyocd pack install stm32g0b1ceux stm32u375veix
@@ -97,7 +51,7 @@ if [[ "$TEST_SET" == *"dmc"* ]]; then
 		-T "$ZEPHYR_BASE/samples" -T "$ZEPHYR_BASE/tests" -T "$TT_Z_P_ROOT/tests" \
 		-T "$TT_Z_P_ROOT/samples" \
 		--outdir "$ZEPHYR_BASE/twister-dmc-smoke" \
-		"$@"
+		"${TWISTER_ARGS[@]}"
 fi
 
 if [[ "$TEST_SET" == *"smc"* ]]; then
@@ -115,7 +69,7 @@ if [[ "$TEST_SET" == *"smc"* ]]; then
 		--overflow-as-errors \
 		-T "$TT_Z_P_ROOT/app" \
 		--outdir "$ZEPHYR_BASE/twister-dmc-e2e" \
-		"$@"
+		"${TWISTER_ARGS[@]}"
 
 	  # Run tests tagged with "smoke"
 	"$ZEPHYR_BASE/scripts/twister" -i \
@@ -133,5 +87,5 @@ if [[ "$TEST_SET" == *"smc"* ]]; then
 		-T "$ZEPHYR_BASE/samples" -T "$ZEPHYR_BASE/tests" \
 		-T "$TT_Z_P_ROOT/tests" -T "$TT_Z_P_ROOT/samples" \
 		--outdir "$ZEPHYR_BASE/twister-smc-smoke" \
-		"$@"
+		"${TWISTER_ARGS[@]}"
 fi
