@@ -59,7 +59,7 @@ import time  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 TOOL_NAME = "orion-slt-dmc-recover"
-TOOL_VERSION = "0.2.0"
+TOOL_VERSION = "0.2.1"
 BOARD = "orion_slt"
 PROTOBUF_BOARD = "ORION_SLT"
 UPI = 0x37
