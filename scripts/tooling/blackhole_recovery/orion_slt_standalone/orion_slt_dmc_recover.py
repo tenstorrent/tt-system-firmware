@@ -90,7 +90,7 @@ MANIFEST = "manifest.json"
 
 # Old firmware for --downgrade, bundled by fetch-inputs.sh
 DOWNGRADE_DMC = "bmfw_orion_slt1.bin"
-DOWNGRADE_SPI = "spi_ffs_eeprom.bin"
+DOWNGRADE_SPI = "image.bin"
 
 # Exit codes (also in README.md)
 EXIT_OK = 0
@@ -558,6 +558,16 @@ def load_downgrade(spi_end: int) -> FlashImage:
             "./fetch-inputs.sh --with-downgrade"
         )
     spi = (src / DOWNGRADE_SPI).read_bytes()
+    # syseng's ORION-1/image.bin is hex text, not raw binary. fetch-inputs.sh
+    # decodes it into vendor/, but decode here too so a hex-text image staged
+    # by hand still works. A raw SPI image cannot be all hex digits.
+    hex_text = b"".join(spi.split())
+    if (
+        hex_text
+        and len(hex_text) % 2 == 0
+        and all(c in b"0123456789abcdefABCDEF" for c in hex_text)
+    ):
+        spi = bytes.fromhex(hex_text.decode("ascii"))
     return FlashImage(
         (src / DOWNGRADE_DMC).read_bytes(), {0: spi.ljust(spi_end, b"\xff")}
     )

@@ -43,8 +43,10 @@ read -rs ATLASSIAN_API_TOKEN && export ATLASSIAN_API_TOKEN   # paste the token
 ./fetch-inputs.sh --with-downgrade
 ```
 
-Or download `spi_ffs_eeprom.bin` and `bmfw_orion_slt1.bin` from the page by hand
-and run `./fetch-inputs.sh --downgrade-from <dir>`.
+Or place `bmfw_orion_slt1.bin` (from the Confluence page) and `image.bin`
+(`src/t6ifc/t6py/packages/tenstorrent/data/blackhole/spi-flash/ORION-1/image.bin`
+from `syseng` at tag `slt_bh_v5.4`) in a folder and run
+`./fetch-inputs.sh --downgrade-from <dir>`.
 
 Two version limits in `requirements.txt` matter:
 
@@ -108,7 +110,7 @@ in the output folder. If a write is interrupted (exit code 7, 8, 9 or 10),
 finish it with `--restore <out-dir>/image`.
 
 `--downgrade` keeps the board's own read-only table, which holds its board id.
-The old firmware expects the table at 0xfff000, outside `spi_ffs_eeprom.bin`, so
+The old firmware expects the table at 0xfff000, outside `image.bin`, so
 the tool copies it there. Pass `--pcb-id` or `--board-id` to write a new table
 instead. This is required with `--skip-backup`, or if the board has no valid
 table. The PCIe check is skipped; power-cycle the station and check with
