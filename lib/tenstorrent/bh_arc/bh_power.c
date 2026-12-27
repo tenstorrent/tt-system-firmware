@@ -66,8 +66,9 @@ int bh_power_state_get(enum bh_power_domain domain, bool *state)
 	return 0;
 }
 
-/* Apply each valid power flag. A domain's entry in power_state[] is only updated when that
- * domain actually changed, so a failed domain keeps reporting its previous state.
+/* Apply each valid power flag whose requested state differs from the current state. A domain's
+ * entry in power_state[] is only updated when that domain actually changed, so a failed domain
+ * keeps reporting its previous state.
  *
  * Returns 0 if every requested domain changed, otherwise the first error encountered. The
  * remaining domains are still applied.
@@ -82,7 +83,9 @@ static int32_t apply_power_settings(const struct power_setting_rqst *power_setti
 		aiclk_update_busy();
 	}
 
-	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_TENSIX) {
+	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_TENSIX &&
+	    (bool)power_setting->power_flags_bitfield.tensix_enable !=
+		    power_state[BH_POWER_DOMAIN_TENSIX]) {
 		bool reset_hit = false;
 
 		/*We track whether or not the tensix is already clock gated because
@@ -110,7 +113,9 @@ static int32_t apply_power_settings(const struct power_setting_rqst *power_setti
 		 *we just lift the clock gating.
 		 */
 	}
-	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_L2CPU) {
+	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_L2CPU &&
+	    (bool)power_setting->power_flags_bitfield.l2cpu_enable !=
+		    power_state[BH_POWER_DOMAIN_L2CPU]) {
 		rc = bh_set_l2cpu_enable(power_setting->power_flags_bitfield.l2cpu_enable);
 		if (rc == 0) {
 			power_state[BH_POWER_DOMAIN_L2CPU] =
@@ -123,16 +128,21 @@ static int32_t apply_power_settings(const struct power_setting_rqst *power_setti
 	}
 
 	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_MRISC) {
-		rc = set_mrisc_power_setting(power_setting->power_flags_bitfield.mrisc_phy_power);
-		/* This entry is a summary for all GDDR instances: it follows a request unless an
-		 * MRISC stopped responding on it. gddr.c tracks the state each instance reached.
-		 */
-		if (rc != 0) {
-			/* Not logged here: gddr.c reports an unresponsive MRISC once. */
-			ret = (ret != 0) ? ret : rc;
-		} else {
-			power_state[BH_POWER_DOMAIN_MRISC] =
-				power_setting->power_flags_bitfield.mrisc_phy_power;
+		bool mrisc_on = power_setting->power_flags_bitfield.mrisc_phy_power;
+		uint32_t target_off_mask = mrisc_on ? 0U : GetDramMask();
+
+		if (get_mrisc_phy_off_mask() != target_off_mask) {
+			rc = set_mrisc_power_setting(mrisc_on);
+			/* This entry is a summary for all GDDR instances: it follows a request
+			 * unless an MRISC stopped responding on it. gddr.c tracks the state each
+			 * instance reached.
+			 */
+			if (rc != 0) {
+				/* Not logged here: gddr.c reports an unresponsive MRISC once. */
+				ret = (ret != 0) ? ret : rc;
+			} else {
+				power_state[BH_POWER_DOMAIN_MRISC] = mrisc_on;
+			}
 		}
 	}
 

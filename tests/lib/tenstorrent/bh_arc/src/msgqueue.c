@@ -566,6 +566,29 @@ ZTEST(msgqueue, test_msgqueue_power_settings_with_go_busy)
 	zexpect_equal(GetAiclkTarg(), GetAiclkFmin());
 }
 
+ZTEST(msgqueue, test_msgqueue_power_settings_skip_unchanged_mrisc)
+{
+	/* 3 valid flags: max_ai_clk (bit 0), mrisc_phy_power (bit 1), tensix_enable (bit 2). */
+	static const uint32_t aiclk_high_cmd = 0x00070321;
+	static const uint32_t aiclk_low_cmd = 0x00060321;
+
+	all_mriscs_responding();
+	WriteReg_fake.custom_fake = WriteReg_count_phy_msgs_fake;
+	phy_wakeups = 0U;
+	phy_powerdowns = 0U;
+
+	/* Changing only AICLK while MRISC PHY is already on must not send PHY wakeup messages. */
+	req.data[0] = aiclk_high_cmd;
+	push_msg_success();
+	req.data[0] = aiclk_low_cmd;
+	push_msg_success();
+
+	zexpect_equal(phy_wakeups, 0U);
+	zexpect_equal(phy_powerdowns, 0U);
+
+	all_mriscs_responding();
+}
+
 /**
  * @brief SET_VOLTAGE writes the regulator's VOUT_COMMAND over I2C.
  * @details Sends a set-voltage request for 800 mV and checks the I2C write carries VOUT_COMMAND
