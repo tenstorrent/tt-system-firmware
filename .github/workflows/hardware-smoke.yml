@@ -162,6 +162,7 @@ jobs:
           toolchains: arm-zephyr-eabi:arc-zephyr-elf
           install-rust: 'false'
           fetch-blobs: 'false'
+          ccache-key: bh-graph
 
       # The base build graph is produced by bh-graph-cache.yml on every push to
       # main (PRs can only restore caches from their base branch, not from

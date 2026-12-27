@@ -1,6 +1,9 @@
 name: Unit
 
 on:
+  # Pull requests restore the compiler cache that this run saves on main.
+  schedule:
+    - cron: "0 4 * * *"
   push:
     branches:
       - v*-branch
