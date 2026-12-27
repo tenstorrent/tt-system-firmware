@@ -46,6 +46,7 @@ jobs:
           toolchains: arm-zephyr-eabi:arc-zephyr-elf
           install-rust: 'false'
           fetch-blobs: 'false'
+          ccache-key: bh-graph
 
       # The cache is saved by actions/cache at the end of the job on a miss.
       - name: Configure BH build graph

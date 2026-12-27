@@ -22,6 +22,18 @@ inputs:
     description: 'Fetch and verify the tt-system-firmware binary blobs'
     required: false
     default: 'true'
+  use-ccache:
+    description: |
+      Compile with ccache. Turn off for large builds that are not worth the
+      cache storage they need.
+    required: false
+    default: 'true'
+  ccache-key:
+    description: |
+      Name of the compiler cache to use. Jobs that compile different things
+      (e.g. one per board) should each use their own. Defaults to the job ID.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -86,13 +98,55 @@ runs:
           find * -path '*/.git/shallow.lock' -exec rm -f {} \;
         fi
 
-    # TODO: potentially improve caching strategy
     # Note: this step performs "west init", "west update", and installs zephyr python dependencies
     - name: Set up Zephyr project
       uses: zephyrproject-rtos/action-zephyr-setup@v1
       with:
         app-path: ${{ inputs.app-path }}
         toolchains: ${{ inputs.toolchains }}
+        # Its ccache step saves a new cache from every job of every run, which
+        # evicts everything else from the repository's 10 GB of cache storage.
+        # The steps below replace it. It still installs ccache and sets CCACHE_DIR.
+        enable-ccache: 'false'
+
+    # Only main saves the compiler cache. All other branches, pull requests and
+    # the merge queue can restore it.
+    - name: Restore ccache, and save it at the end of the job
+      if: inputs.use-ccache == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.CCACHE_DIR }}
+        key: ccache-${{ inputs.ccache-key || github.job }}-${{ github.sha }}
+        restore-keys: ccache-${{ inputs.ccache-key || github.job }}-
+
+    - name: Restore ccache
+      if: inputs.use-ccache == 'true' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ env.CCACHE_DIR }}
+        key: ccache-${{ inputs.ccache-key || github.job }}-${{ github.sha }}
+        restore-keys: ccache-${{ inputs.ccache-key || github.job }}-
+
+    - name: Set up ccache
+      if: inputs.use-ccache == 'true'
+      shell: bash
+      run: |
+        mkdir -p "$CCACHE_DIR"
+        # Most of an ARC object is debug strings that nearly all the others
+        # repeat. Removing that repetition halves the saved cache. It needs
+        # ccache not to compress each object by itself, and actions/cache to use
+        # a zstd level with a large enough window.
+        ccache --set-config=compression=false
+        echo "ZSTD_CLEVEL=12" >> "$GITHUB_ENV"
+        # A firmware bundle build needs 1.9 GB uncompressed. If the limit is too
+        # close to that, a build evicts its own objects and gets almost no hits.
+        ccache --max-size=2500M
+        ccache --zero-stats
+
+    - name: Disable ccache
+      if: inputs.use-ccache != 'true'
+      shell: bash
+      run: echo "CCACHE_DISABLE=1" >> "$GITHUB_ENV"
 
     - name: Verify binary blobs
       if: inputs.fetch-blobs == 'true'
