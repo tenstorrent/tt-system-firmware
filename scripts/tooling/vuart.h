@@ -39,15 +39,6 @@ struct vuart_data {
 	uint32_t tlb_id;
 	volatile uint8_t *tlb; /* 2MiB or 4GiB tlb window */
 
-	/*
-	 * TODO: consider associating stream numbers with rings. In firmware, a mapped ring can
-	 * easily have multiple streams and they don't need to be contiguous. Just use an array of
-	 * struct tt_vuart*'s in (a maximum-sized) series of scratch memory locations.
-	 * e.g.
-	 * [STDIN_FILENO] = ring0,
-	 * [STDOUT_FILENO] = ring0, ring0 shares a buffer between (card) input and output
-	 * [STDERR_FILENO] = ring1, ring1 uses the buffer exclusively for (card) output
-	 */
 	uint32_t vuart_addr;
 	uint32_t channel;
 	volatile struct tt_vuart *vuart;
