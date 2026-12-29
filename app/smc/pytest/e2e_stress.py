@@ -151,9 +151,6 @@ def test_smi_reset(arc_chip_dut, asic_id):
     """
     # todo: find better way to get test name
     test_name = "tt-smi reset test"
-    # todo: increase test count back to 1000. This was dropped to support
-    # new tt-smi, which has a longer reset duration due to using UMD
-    # health checks
     total_tries = min(MAX_TEST_ITERATIONS, 200)
     fail_count = 0
     failure_fail_count = total_tries // 100
