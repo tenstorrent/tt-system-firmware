@@ -12,6 +12,10 @@ inputs:
     description: 'Version of tt-kmd to use. Leave empty to skip loading tt-kmd (e.g. no Tenstorrent card attached)'
     required: false
     default: ''
+  install-ipmitool:
+    description: 'Install ipmitool with apt (only needed by jobs that power-cycle a host over IPMI)'
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -70,6 +74,7 @@ runs:
           "${{ inputs.kmd-version }}"
 
     - name: Install ipmitool
+      if: inputs.install-ipmitool == 'true'
       shell: bash
       run: |
         apt update && apt install -y ipmitool
