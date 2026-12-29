@@ -30,4 +30,18 @@ int32_t bh_set_l2cpu_enable(bool enable);
  */
 int bh_power_state_get(enum bh_power_domain domain, bool *state);
 
+/**
+ * @brief Sets the power state of the specified domain and updates the cached state
+ *
+ * Skips the hardware transition if the domain is already in the requested state.
+ *
+ * @param domain Power domain to update
+ * @param state  True to enable (busy for AICLK), false to disable (idle for AICLK)
+ *
+ * @retval 0 On success (already in requested state or transitioned successfully)
+ * @retval -EINVAL If domain is invalid
+ * @return Negative error code from the underlying domain setter on failure
+ */
+int bh_power_state_set(enum bh_power_domain domain, bool state);
+
 #endif

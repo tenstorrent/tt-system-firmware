@@ -18,9 +18,7 @@
 
 #include "telemetry.h"
 #include "smbus_target.h"
-#include "gddr.h"
 #include "asic_state.h"
-#include "noc_init.h"
 
 LOG_MODULE_REGISTER(tt_shell, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -54,7 +52,7 @@ static int l2cpu_enable_handler(const struct shell *sh, size_t argc, char **argv
 		return -EINVAL;
 	}
 
-	int ret = bh_set_l2cpu_enable(on);
+	int ret = bh_power_state_set(BH_POWER_DOMAIN_L2CPU, on);
 
 	if (ret != 0) {
 		shell_error(sh, "Failure to set L2CPU power setting %u", on);
@@ -79,7 +77,7 @@ static int tensix_enable_handler(const struct shell *sh, size_t argc, char **arg
 		return -EINVAL;
 	}
 
-	int ret = set_tensix_enable(on);
+	int ret = bh_power_state_set(BH_POWER_DOMAIN_TENSIX, on);
 
 	if (ret != 0) {
 		shell_error(sh, "Failure to set tensix power setting %u", on);
@@ -104,7 +102,7 @@ static int mrisc_power_handler(const struct shell *sh, size_t argc, char **argv)
 		return -EINVAL;
 	}
 
-	int ret = set_mrisc_power_setting(on);
+	int ret = bh_power_state_set(BH_POWER_DOMAIN_MRISC, on);
 
 	if (ret != 0) {
 		shell_error(sh, "Failure to set MRISC power setting %u", on);

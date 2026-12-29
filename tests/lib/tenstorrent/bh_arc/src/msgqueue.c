@@ -18,6 +18,7 @@
 #include <tenstorrent/msgqueue.h>
 #include <tenstorrent/tt_smbus_regs.h>
 #include <tenstorrent/bh_arc.h>
+#include <tenstorrent/bh_power.h>
 #include "asic_state.h"
 #include "clock_wave.h"
 #include "cm2dm_msg.h"
@@ -587,6 +588,25 @@ ZTEST(msgqueue, test_msgqueue_power_settings_skip_unchanged_mrisc)
 	zexpect_equal(phy_powerdowns, 0U);
 
 	all_mriscs_responding();
+}
+
+ZTEST(msgqueue, test_bh_power_state_set_updates_cached_state)
+{
+	bool state = true;
+
+	zexpect_equal(bh_power_state_set(BH_POWER_DOMAIN_COUNT, true), -EINVAL);
+
+	zassert_ok(bh_power_state_set(BH_POWER_DOMAIN_TENSIX, false));
+	zassert_ok(bh_power_state_get(BH_POWER_DOMAIN_TENSIX, &state));
+	zexpect_false(state);
+
+	zassert_ok(bh_power_state_set(BH_POWER_DOMAIN_L2CPU, false));
+	zassert_ok(bh_power_state_get(BH_POWER_DOMAIN_L2CPU, &state));
+	zexpect_false(state);
+
+	/* Restore default enabled state for subsequent tests. */
+	zassert_ok(bh_power_state_set(BH_POWER_DOMAIN_TENSIX, true));
+	zassert_ok(bh_power_state_set(BH_POWER_DOMAIN_L2CPU, true));
 }
 
 /**
