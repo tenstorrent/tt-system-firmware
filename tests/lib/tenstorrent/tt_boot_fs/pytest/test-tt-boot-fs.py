@@ -9,7 +9,6 @@ import logging
 import os
 import pykwalify.core
 import pytest
-import requests
 import shutil
 import sys
 import tarfile
@@ -17,12 +16,14 @@ import types
 import yaml
 
 from pathlib import Path
-from urllib.request import urlretrieve
 
 TEST_ROOT = Path(__file__).parent.resolve()
 MODULE_ROOT = TEST_ROOT.parents[4]
 WORKSPACE_ROOT = MODULE_ROOT.parent
 ZEPHYR_BASE = WORKSPACE_ROOT / "zephyr"
+
+# Downloaded by CI, see fixtures.txt
+RELEASED_BUNDLE = "fw_pack-80.15.0.0.fwbundle"
 
 TEST_ALIGNMENT = 0x1000
 
@@ -156,21 +157,13 @@ def get_test_image_path(tmp_path: Path):
     return pth
 
 
-def gen_released_image(tmp_path: Path):
+def gen_released_image(tmp_path: Path, bundle: Path):
     global _cached_released_image
 
     if _cached_released_image is None:
         # Test on a recent experimental release (note: stable release does not have a recovery image)
-        URL = (
-            "https://github.com/tenstorrent/tt-firmware/raw/"
-            "7bc0a90226e684962fb039cf26580356d7646574"
-            "/fw_pack-80.15.0.0.fwbundle"
-        )
-        targz = tmp_path / "fw_pack.tar.gz"
-        urlretrieve(URL, targz)
-
-        with tarfile.open(targz, "r") as tar:
-            tar.extractall(tmp_path / "fw_pack")
+        with tarfile.open(bundle, "r") as tar:
+            tar.extractall(tmp_path / "fw_pack", filter="data")
 
         with open(tmp_path / "fw_pack" / "P100A-1" / "image.bin", "r") as f:
             data = base64.b16decode(f.read())
@@ -185,8 +178,8 @@ def gen_released_image(tmp_path: Path):
     return _cached_released_image
 
 
-def get_released_image_path(tmp_path: Path):
-    _, pth = gen_released_image(tmp_path)
+def get_released_image_path(tmp_path: Path, fixture_file):
+    _, pth = gen_released_image(tmp_path, fixture_file(RELEASED_BUNDLE))
     return pth
 
 
@@ -246,7 +239,12 @@ def test_tt_boot_fs_fsck(tmp_path: Path):
         "tt_boot_fs.fsck() succeeded with invalid image"
     )
 
-    assert tt_boot_fs.fsck(get_released_image_path(tmp_path)), (
+
+def test_tt_boot_fs_fsck_released_image(tmp_path: Path, fixture_file):
+    """
+    Test that a released image passes fsck.
+    """
+    assert tt_boot_fs.fsck(get_released_image_path(tmp_path, fixture_file)), (
         "tt_boot_fs.fsck() failed with released image"
     )
 
@@ -278,6 +276,16 @@ def test_tt_boot_fs_cksum():
 def test_tt_boot_fs_ls(tmp_path: Path):
     """
     Test the ability to list a tt_boot_fs.
+    """
+
+    assert not tt_boot_fs.ls(get_corrupted_test_image_path(tmp_path)), (
+        "tt_boot_fs.ls() succeeded with invalid image"
+    )
+
+
+def test_tt_boot_fs_ls_released_image(tmp_path: Path, fixture_file):
+    """
+    Test listing a released image.
     """
 
     # Note: values are specific to fw_pack-80.15.0.0.fwbundle due to get_released_image_path()
@@ -405,29 +413,23 @@ def test_tt_boot_fs_ls(tmp_path: Path):
         },
     ]
     actual_fds = tt_boot_fs.ls(
-        get_released_image_path(tmp_path),
+        get_released_image_path(tmp_path, fixture_file),
         verbose=-2,
         output_json=True,
         input_base64=False,
     )
     assert actual_fds == expected_fds, "tt_boot_fs.ls() failed with valid image"
 
-    assert not tt_boot_fs.ls(get_corrupted_test_image_path(tmp_path)), (
-        "tt_boot_fs.ls() succeeded with invalid image"
-    )
 
-
-def test_tt_boot_fs_gen_yaml(tmp_path: Path):
+def test_tt_boot_fs_gen_yaml(tmp_path: Path, fixture_file):
     """
     Compares boot filesystem YAML generated from a devicetree to the existing hardcoded YAML files.
     Expects build/tt_boot_fs.yaml to already exist from sysbuild.
     """
 
-    # Fetch expected YAML from v18.7.0 tag on GitHub
-    expected_yaml_raw = "https://raw.githubusercontent.com/tenstorrent/tt-system-firmware/refs/tags/v18.7.0/boards/tenstorrent/tt_blackhole/bootfs/p150a-bootfs.yaml"
-    response = requests.get(expected_yaml_raw)
-    response.raise_for_status()
-    expected_yaml = yaml.safe_load(response.text)
+    # Expected YAML is p150a-bootfs.yaml from the v18.7.0 tag, downloaded by CI
+    with open(fixture_file("p150a-bootfs-v18.7.0.yaml"), "r") as f:
+        expected_yaml = yaml.safe_load(f)
 
     # Generate YAML from bootfs
     tmp_path.mkdir(parents=True, exist_ok=True)
@@ -451,22 +453,18 @@ def test_tt_boot_fs_gen_yaml(tmp_path: Path):
     assert generated_yaml == expected_yaml, "Generated yaml differs from expected yaml"
 
 
-def test_update_bar4_size(tmp_path: Path, fwbundle_cache):
+def test_update_bar4_size(tmp_path: Path, fixture_file):
     """
     Tests that BAR4 can be resized by scripts/update_bar4_size.py.
     """
 
-    version = "19.2.0"
-    release_dl_url_base = (
-        "https://github.com/tenstorrent/tt-system-firmware/releases/download/"
-    )
-    url = release_dl_url_base + f"v{version}/fw_pack-{version}.fwbundle"
+    bundle = "fw_pack-19.2.0.fwbundle"
 
     input_path = tmp_path / "input.fwbundle"
     output_path = input_path
 
     # Work on a private copy; the cached bundle is shared between tests
-    shutil.copy(fwbundle_cache(url), input_path)
+    shutil.copy(fixture_file(bundle), input_path)
 
     print("Updating BAR4 size for P100A-1 to 0 MiB...")
 
@@ -485,22 +483,18 @@ def test_update_bar4_size(tmp_path: Path, fwbundle_cache):
     )
 
 
-def test_tensix_disable(tmp_path: Path, fwbundle_cache):
+def test_tensix_disable(tmp_path: Path, fixture_file):
     """
     Tests that Tensix disable count can be updated by scripts/update_tensix_disable_count.py.
     """
 
-    version = "19.2.0"
-    release_dl_url_base = (
-        "https://github.com/tenstorrent/tt-system-firmware/releases/download/"
-    )
-    url = release_dl_url_base + f"v{version}/fw_pack-{version}.fwbundle"
+    bundle = "fw_pack-19.2.0.fwbundle"
 
     input_path = tmp_path / "input.fwbundle"
     output_path = tmp_path / "output.fwbundle"
 
     # Work on a private copy; the cached bundle is shared between tests
-    shutil.copy(fwbundle_cache(url), input_path)
+    shutil.copy(fixture_file(bundle), input_path)
 
     print("Updating Tensix Disable Count for P150A-1 to 2...")
 
