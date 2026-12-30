@@ -198,7 +198,6 @@ float GetThrottlerArbMax(enum aiclk_arb_max arb_max)
 	return aiclk_ppm.arbiter_max[arb_max].value;
 }
 
-/* TODO: Write a Zephyr unit test for this function */
 uint32_t GetMaxAiclkForVoltage(uint32_t voltage)
 {
 	/* Assume monotonically increasing relationship between frequency and voltage */

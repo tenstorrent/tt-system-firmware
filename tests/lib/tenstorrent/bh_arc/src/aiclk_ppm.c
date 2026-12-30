@@ -7,6 +7,7 @@
 #include <zephyr/ztest.h>
 
 #include "aiclk_ppm.h"
+#include "vf_curve.h"
 #include <tenstorrent/msgqueue.h>
 #include <tenstorrent/smc_msg.h>
 static uint32_t fmax;
@@ -503,6 +504,120 @@ ZTEST(aiclk_ppm, test_set_host_fmax_out_of_range_low)
 
 	send_set_host_fmax(100, 0, &status);
 	zassert_not_equal(status, 0, "Expected error for out-of-range fmax (too low)");
+}
+
+/* Smallest integer voltage (mV) that is >= the VF curve voltage at the given frequency */
+static uint32_t vf_voltage_ceil(uint32_t freq)
+{
+	float v = VFCurve(freq);
+	uint32_t mv = (uint32_t)v;
+
+	return ((float)mv < v) ? mv + 1 : mv;
+}
+
+/*
+ * GetMaxAiclkForVoltage() returns the highest frequency in [fmin, fmax] whose VF curve voltage
+ * does not exceed the given voltage.
+ */
+static void check_max_aiclk_for_voltage(uint32_t voltage)
+{
+	uint32_t freq = GetMaxAiclkForVoltage(voltage);
+
+	zassert_true(freq >= fmin - 1 && freq <= fmax, "Freq (%u) out of range for %u mV", freq,
+		     voltage);
+
+	if (freq >= fmin) {
+		zassert_true(VFCurve(freq) <= voltage, "VFCurve(%u)=%f exceeds %u mV", freq,
+			     (double)VFCurve(freq), voltage);
+	}
+	if (freq < fmax) {
+		zassert_true(VFCurve(freq + 1) > voltage,
+			     "Freq (%u) is not the max for %u mV: VFCurve(%u)=%f", freq, voltage,
+			     freq + 1, (double)VFCurve(freq + 1));
+	}
+}
+
+/**
+ * @brief Checks that GetMaxAiclkForVoltage() returns fmax when the voltage allows it.
+ * @details Asserts that a voltage equal to, above, and far above VFCurve(fmax) all return fmax.
+ * @ingroup tests_bh_arc
+ */
+ZTEST(aiclk_ppm, test_max_aiclk_for_voltage_at_fmax)
+{
+	/* A voltage at or above the VF curve at fmax should return fmax */
+	uint32_t v_fmax = vf_voltage_ceil(fmax);
+
+	zassert_equal(GetMaxAiclkForVoltage(v_fmax), fmax);
+	zassert_equal(GetMaxAiclkForVoltage(v_fmax + 100), fmax);
+	zassert_equal(GetMaxAiclkForVoltage(UINT16_MAX), fmax);
+}
+
+/**
+ * @brief Checks GetMaxAiclkForVoltage() at the voltage of the fmin VF curve point.
+ * @details Asserts that the result is within [fmin, fmax] and is the highest frequency not
+ * exceeding the voltage.
+ * @ingroup tests_bh_arc
+ */
+ZTEST(aiclk_ppm, test_max_aiclk_for_voltage_at_fmin)
+{
+	/* A voltage exactly at the VF curve at fmin should return fmin or slightly above */
+	uint32_t v_fmin = vf_voltage_ceil(fmin);
+	uint32_t freq = GetMaxAiclkForVoltage(v_fmin);
+
+	zassert_true(freq >= fmin && freq <= fmax, "Freq (%u) out of range", freq);
+	check_max_aiclk_for_voltage(v_fmin);
+}
+
+/**
+ * @brief Checks GetMaxAiclkForVoltage() for mid-range voltages.
+ * @details For voltages derived from VFCurve() at frequencies between fmin and fmax, asserts that
+ * the result is at least the source frequency and is the highest frequency whose VF curve
+ * voltage does not exceed the voltage.
+ * @ingroup tests_bh_arc
+ */
+ZTEST(aiclk_ppm, test_max_aiclk_for_voltage_midrange)
+{
+	uint32_t step = (fmax - fmin) / 8;
+
+	for (uint32_t f = fmin + step; f < fmax; f += step) {
+		uint32_t voltage = vf_voltage_ceil(f);
+
+		check_max_aiclk_for_voltage(voltage);
+		/* The returned frequency must be at least the one the voltage was derived from */
+		zassert_true(GetMaxAiclkForVoltage(voltage) >= f,
+			     "Max freq for %u mV should be >= %u", voltage, f);
+	}
+}
+
+/**
+ * @brief Checks that GetMaxAiclkForVoltage() never decreases as voltage increases.
+ * @details Sweeps voltage from VFCurve(fmin) to VFCurve(fmax) in 5 mV steps and asserts that the
+ * returned frequency is non-decreasing.
+ * @ingroup tests_bh_arc
+ */
+ZTEST(aiclk_ppm, test_max_aiclk_for_voltage_monotonic)
+{
+	uint32_t v_lo = (uint32_t)VFCurve(fmin);
+	uint32_t v_hi = vf_voltage_ceil(fmax);
+	uint32_t prev = 0;
+
+	for (uint32_t v = v_lo; v <= v_hi; v += 5) {
+		uint32_t freq = GetMaxAiclkForVoltage(v);
+
+		zassert_true(freq >= prev, "Freq (%u) for %u mV decreased from %u", freq, v, prev);
+		prev = freq;
+	}
+}
+
+/**
+ * @brief Checks the documented below-fmin limitation of GetMaxAiclkForVoltage().
+ * @details Asserts that a voltage too low for fmin returns fmin - 1.
+ * @ingroup tests_bh_arc
+ */
+ZTEST(aiclk_ppm, test_max_aiclk_for_voltage_below_fmin)
+{
+	/* Documented limitation: if the voltage is below VFCurve(fmin), result is fmin - 1 */
+	zassert_equal(GetMaxAiclkForVoltage(0), fmin - 1);
 }
 
 ZTEST(aiclk_ppm, test_msg_type_force_aiclk)
