@@ -1,0 +1,11 @@
+/**
+
+@brief Blackhole ARC firmware library tests
+@defgroup tests_bh_arc Blackhole ARC
+@ingroup all_tests
+@details
+Tests for the Blackhole ARC (SMC) firmware library, including AICLK power policy management.
+@{
+@}
+
+*/
