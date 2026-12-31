@@ -1,0 +1,8 @@
+common:
+  platform_allow:
+    - native_sim
+tests:
+  drivers.pmci.pldm_fw_update:
+    tags:
+      - pmci
+      - pldm

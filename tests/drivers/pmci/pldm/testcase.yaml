@@ -10,3 +10,11 @@ common:
 
 tests:
   drivers.pldm.nucleo: {}
+  drivers.pldm.nucleo.fw_update:
+    extra_configs:
+      - CONFIG_FLASH=y
+      - CONFIG_FLASH_MAP=y
+      - CONFIG_STREAM_FLASH=y
+      - CONFIG_IMG_MANAGER=y
+      - CONFIG_MCUBOOT_IMG_MANAGER=y
+      - CONFIG_TT_PMCI_PLDM_FW_UPDATE=y
