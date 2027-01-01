@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+# Zephyr DMA tests: run on the Blackhole NOC DMA (dma1).
+name: tt-dma-test-bh-noc
+append:
+  EXTRA_DTC_OVERLAY_FILE: tt_dma_test_bh_noc.overlay

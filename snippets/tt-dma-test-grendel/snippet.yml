@@ -1,0 +1,8 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+# Zephyr DMA tests: run on the Grendel DMA (dma0).
+name: tt-dma-test-grendel
+append:
+  EXTRA_DTC_OVERLAY_FILE: tt_dma_test_grendel.overlay
+  EXTRA_CONF_FILE: tt_dma_test_grendel.conf
