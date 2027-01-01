@@ -1,0 +1,8 @@
+# Files downloaded by CI into $TT_TEST_FIXTURES (default /tmp/fixtures) before the
+# pytests run, see .github/workflows/run-unit-tests.yml. Tests that need one of these
+# skip if it is missing. Format: <file name> <url>
+fw_pack-19.1.0.fwbundle https://github.com/tenstorrent/tt-system-firmware/releases/download/v19.1.0/fw_pack-19.1.0.fwbundle
+fw_pack-19.1.0-rc1.fwbundle https://github.com/tenstorrent/tt-system-firmware/releases/download/v19.1.0-rc1/fw_pack-19.1.0-rc1.fwbundle
+fw_pack-19.2.0.fwbundle https://github.com/tenstorrent/tt-system-firmware/releases/download/v19.2.0/fw_pack-19.2.0.fwbundle
+fw_pack-80.15.0.0.fwbundle https://github.com/tenstorrent/tt-firmware/raw/7bc0a90226e684962fb039cf26580356d7646574/fw_pack-80.15.0.0.fwbundle
+p150a-bootfs-v18.7.0.yaml https://raw.githubusercontent.com/tenstorrent/tt-system-firmware/refs/tags/v18.7.0/boards/tenstorrent/tt_blackhole/bootfs/p150a-bootfs.yaml

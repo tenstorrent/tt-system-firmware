@@ -22,9 +22,9 @@ import tt_fwbundle  # noqa: E402
 logging.basicConfig()
 logger = logging.getLogger(__name__)
 
-# Use a known good firmware bundle URL for testing (19.1.0)
-FWBUNDLE_URL = "https://github.com/tenstorrent/tt-system-firmware/releases/download/v19.1.0/fw_pack-19.1.0.fwbundle"
-FWBUNDLE_DIFF_URL = "https://github.com/tenstorrent/tt-system-firmware/releases/download/v19.1.0-rc1/fw_pack-19.1.0-rc1.fwbundle"
+# Use a known good firmware bundle for testing (19.1.0), downloaded by CI (see fixtures.txt)
+FWBUNDLE_FILE = "fw_pack-19.1.0.fwbundle"
+FWBUNDLE_DIFF_FILE = "fw_pack-19.1.0-rc1.fwbundle"
 # The below constants are based on the known contents of the above firmware bundle
 EXPECTED_P150A_MAINIMG_SHA256 = (
     "bcff42e138ac93bbf373619b57ef33f3c9c38f1e015c082668123d3d3cec5d6d"
@@ -258,11 +258,11 @@ def workdir() -> Path:
         yield Path(tmpdirname)
 
 
-def test_fwbundle_extract(workdir: Path, fwbundle_cache):
+def test_fwbundle_extract(workdir: Path, fixture_file):
     """
     Validate that we can extract a bootfs tag from a firmware bundle.
     """
-    fwbundle_path = fwbundle_cache(FWBUNDLE_URL)
+    fwbundle_path = fixture_file(FWBUNDLE_FILE)
     out_path = workdir / "mainimg.bin"
     tt_fwbundle.extract_bundle_binary(fwbundle_path, "P150A-1", "mainimg", out_path)
     assert out_path.exists(), "Extracted mainimg binary does not exist"
@@ -281,11 +281,11 @@ def test_fwbundle_extract(workdir: Path, fwbundle_cache):
     )
 
 
-def test_fwbundle_create(workdir: Path, fwbundle_cache):
+def test_fwbundle_create(workdir: Path, fixture_file):
     """
     Validate that we can create a firmware bundle from bootfs images.
     """
-    fwbundle_path = fwbundle_cache(FWBUNDLE_URL)
+    fwbundle_path = fixture_file(FWBUNDLE_FILE)
     # Manually extract the image using tar
     bootfs_dict = {}
     os.mkdir(workdir / "extracted")
@@ -356,11 +356,11 @@ def test_fwbundle_create(workdir: Path, fwbundle_cache):
             )
 
 
-def test_fwbundle_diff(workdir: Path, fwbundle_cache):
+def test_fwbundle_diff(workdir: Path, fixture_file):
     """
     Validate that we can diff two firmware bundles.
     """
-    fwbundle_path = fwbundle_cache(FWBUNDLE_URL)
+    fwbundle_path = fixture_file(FWBUNDLE_FILE)
     # Create a copy of the firmware bundle
     fwbundle_copy_path = workdir / "fw_pack-19.1.0-copy.fwbundle"
     with open(fwbundle_path, "rb") as src, open(fwbundle_copy_path, "wb") as dst:
@@ -370,30 +370,30 @@ def test_fwbundle_diff(workdir: Path, fwbundle_cache):
         "Diff of identical bundles should show no differences"
     )
     # Download a different firmware bundle
-    fwbundle_diff_path = fwbundle_cache(FWBUNDLE_DIFF_URL)
+    fwbundle_diff_path = fixture_file(FWBUNDLE_DIFF_FILE)
     # Diff should show differences
     assert tt_fwbundle.diff_fw_bundles(fwbundle_path, fwbundle_diff_path) != os.EX_OK, (
         "Diff of different bundles should show differences"
     )
 
 
-def test_bundle_metadata(workdir: Path, fwbundle_cache):
+def test_bundle_metadata(workdir: Path, fixture_file):
     """
     Validate that the bundle metadata parser works
     """
-    fwbundle_path = fwbundle_cache(FWBUNDLE_URL)
+    fwbundle_path = fixture_file(FWBUNDLE_FILE)
     json = tt_fwbundle.bundle_metadata(fwbundle_path, board="P150A-1")
     assert json == EXPECTED_P150A_JSON, (
         "Listed firmware bundle JSON does not match expected value"
     )
 
 
-def test_combine_fwbundle(workdir: Path, fwbundle_cache):
+def test_combine_fwbundle(workdir: Path, fixture_file):
     """
     Validate that we can combine multiple firmware bundles.
     """
-    fwbundle_path1 = fwbundle_cache(FWBUNDLE_URL)
-    fwbundle_path2 = fwbundle_cache(FWBUNDLE_DIFF_URL)
+    fwbundle_path1 = fixture_file(FWBUNDLE_FILE)
+    fwbundle_path2 = fixture_file(FWBUNDLE_DIFF_FILE)
     combined_fwbundle_path = workdir / "fw_pack-combined.fwbundle"
     tt_fwbundle.combine_fw_bundles(
         [fwbundle_path1, fwbundle_path2], combined_fwbundle_path

@@ -26,6 +26,8 @@ jobs:
     env:
       platforms: -p unit_testing -p native_sim
       roots: -T tt-system-firmware/tests -T tt-system-firmware/samples
+      # Large test inputs are downloaded here; tests skip if one is missing
+      TT_TEST_FIXTURES: /tmp/fixtures
     strategy:
       fail-fast: false
     runs-on: ubuntu-24.04
@@ -41,6 +43,23 @@ jobs:
         shell: bash
         run: |
           west twister -i --build-only $platforms $roots
+
+      # A failed download must not fail the job: the tests that need the file skip.
+      - name: Download test fixtures
+        shell: bash
+        run: |
+          mkdir -p "$TT_TEST_FIXTURES"
+          grep -v '^#' tt-system-firmware/tests/lib/tenstorrent/tt_boot_fs/pytest/fixtures.txt |
+          while read -r name url; do
+            [ -n "$name" ] || continue
+            if curl -fsSL --retry 3 --retry-all-errors --max-time 120 -o "$TT_TEST_FIXTURES/$name.part" "$url"; then
+              mv "$TT_TEST_FIXTURES/$name.part" "$TT_TEST_FIXTURES/$name"
+            else
+              rm -f "$TT_TEST_FIXTURES/$name.part"
+              echo "::warning title=Test fixture download failed::$name could not be downloaded from $url; tests that need it will be skipped"
+            fi
+          done
+          exit 0
 
       - id: run
         shell: bash
