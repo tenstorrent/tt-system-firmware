@@ -9,7 +9,12 @@ description: >
   SINGLE_CHIP_MESH_GRAPH_DESC and MESH_GRAPH_DESC.
 
   Files: "tt-system-firmware" checked out in the workspace, with the
-  link-check action, and a venv with tt-smi at $HOME/.env.
+  link-check action, and a venv with tt-smi at $HOME/.env. If a venv with
+  pyluwen exists at $HOME/.env-telemetry, the iteration records chip
+  telemetry into the telemetry directory of its output: telemetry_<board
+  id>.csv.gz (one row per chip per second), ipmi_power.csv.gz on a galaxy,
+  steps.jsonl (when each test step started), tt-smi.json, capture.json and
+  telemetry_report.json.
 
   The calling step sets "timeout-minutes" for the whole iteration. A
   composite step has no "timeout-minutes" of its own, so each long step here
@@ -34,6 +39,7 @@ runs:
         # Every iteration writes to its own directory, because all iterations
         # run in one job.
         echo "ITER_DIR=/tmp/deploy-logs/iter-${{ inputs.iteration }}" >> "$GITHUB_ENV"
+        echo "TELEMETRY_SCRIPTS=$GITHUB_WORKSPACE/tt-system-firmware/scripts/ci/telemetry" >> "$GITHUB_ENV"
 
     - name: Reset devices
       shell: bash
@@ -57,6 +63,22 @@ runs:
         echo "Network keepalive started."
         mkdir -p "$ITER_DIR"
 
+    - id: telemetry
+      name: Start telemetry
+      if: ${{ !cancelled() && steps.keepalive.outcome == 'success' }}
+      shell: bash
+      working-directory: ${{ env.HOME }}
+      run: |
+        # One capture for the whole iteration, by scripts/ci/telemetry/start.sh:
+        # scripts/read_telemetry.py reads the chip telemetry over PCIe once a
+        # second and restarts its sampler after every tt-smi reset; on a
+        # galaxy scripts/poll_ipmi_power.py also logs the BMC power sensors.
+        # Each test step records its start with mark.sh, so the Power CI
+        # Dashboard can cut the capture into one window per test. A reader
+        # that fails never fails the iteration: the script only warns.
+        TELEMETRY_DIR="$ITER_DIR/telemetry"
+        echo "TELEMETRY_DIR=$TELEMETRY_DIR" >> "$GITHUB_ENV"
+        bash "$TELEMETRY_SCRIPTS/start.sh" "$TELEMETRY_DIR" "${{ inputs.board }}" "${{ inputs.iteration }}"
     - name: Link check before the tests
       if: ${{ !cancelled() && steps.keepalive.outcome == 'success' && env.ETH_TEST_EXPECTED_LINKS != '0' }}
       # The link checks run between the tests, so a link that went down is
@@ -75,6 +97,7 @@ runs:
       shell: timeout --kill-after=2m 180m bash --noprofile --norc -eo pipefail {0}
       working-directory: ${{ env.HOME }}
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" pcie
         # GitHub Actions cannot nest steps, so every loop is a set of log
         # groups. Run all loops even after a failure so every bad reset or
         # link is logged, then fail the step if anything failed.
@@ -137,6 +160,7 @@ runs:
       shell: timeout --kill-after=2m 180m bash --noprofile --norc -eo pipefail {0}
       working-directory: ${{ env.HOME }}
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" pcie_glx_reset
         # A galaxy runs this step after the "PCIe test (tt-smi -r)" step.
         # The loop is the same, but the reset is -glx_reset.
         source .env/bin/activate
@@ -204,6 +228,7 @@ runs:
         DRAM_TEST_TRANSFER_LEN_MODE: 2
         DRAM_TEST_ACCESS_MODE: 0
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" dram_random_sizes
         if [ -n "$MESH_GRAPH_DESC" ]; then
           export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
         fi
@@ -233,6 +258,7 @@ runs:
         DRAM_TEST_TRANSFER_LEN_MODE: 0
         DRAM_TEST_ACCESS_MODE: 1
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" dram_random_access
         if [ -n "$MESH_GRAPH_DESC" ]; then
           export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
         fi
@@ -261,6 +287,7 @@ runs:
         DRAM_TEST_TRANSFER_LEN_MODE: 0 # fixed chunk size
         DRAM_TEST_ACCESS_MODE: 0
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" dram_fixed_bw
         if [ -n "$MESH_GRAPH_DESC" ]; then
           export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
         fi
@@ -286,6 +313,7 @@ runs:
         RETENTION_PATTERNS: 2
         PYTHONUNBUFFERED: 1
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" dram_retention
         if [ -n "$MESH_GRAPH_DESC" ]; then
           export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
         fi
@@ -335,6 +363,7 @@ runs:
       env:
         PYTHONUNBUFFERED: 1
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" dram_act
         # The screens ignore the other ACT_* and STRESS_* settings and test
         # all chips. A screen fails with the miscompares listed, or if the
         # self-test cannot find its planted bit 26 alias (a setup fault).
@@ -379,6 +408,7 @@ runs:
         TT_LOGGER_LEVEL: error
         LOGURU_LEVEL: ERROR
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" dram_unary_bw
         export LOG_DIR="$ITER_DIR/dram_unary_devices"
         # --count is provided by pytest-repeat
         # The unary test does not support slow dispatch mode
@@ -415,6 +445,7 @@ runs:
         # The test reads decimal values only. 4278026240 is 0xFEFD8000.
         ETH_TEST_END_ADDR: 4278026240
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" eth_dram
         if [ -n "$MESH_GRAPH_DESC" ]; then
           export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
         fi
@@ -437,6 +468,7 @@ runs:
       env:
         TT_METAL_SLOW_DISPATCH_MODE: 1
       run: |
+        bash "$TELEMETRY_SCRIPTS/mark.sh" eth_bw
         if [ -n "$MESH_GRAPH_DESC" ]; then
           export TT_MESH_GRAPH_DESC_PATH="$HOME/$MESH_GRAPH_DESC"
         fi
@@ -458,6 +490,12 @@ runs:
         expected-links: ${{ env.ETH_TEST_EXPECTED_LINKS }}
         log-file: ${{ env.ITER_DIR }}/link_check_after_gtest.log
         output-file: ${{ env.ITER_DIR }}/link_check_after.json
+    - name: Stop telemetry
+      if: ${{ always() }}
+      shell: bash
+      run: |
+        [ -n "${TELEMETRY_DIR:-}" ] || exit 0
+        bash "$TELEMETRY_SCRIPTS/stop.sh" "$TELEMETRY_DIR"
 
     - name: Upload test output
       if: ${{ always() }}
@@ -490,8 +528,8 @@ runs:
         # iteration in that state.
         # Kill anything still holding /dev/tenstorrent, then reset. If the
         # reset fails the step fails, so a sick board is noticed here.
-        pkill -TERM -f 'mem_bench|test_runner.py|pytest' || true
+        pkill -TERM -f 'mem_bench|test_runner.py|pytest|read_telemetry.py|poll_ipmi_power.py' || true
         sleep 5
-        pkill -KILL -f 'mem_bench|test_runner.py|pytest' || true
+        pkill -KILL -f 'mem_bench|test_runner.py|pytest|read_telemetry.py|poll_ipmi_power.py' || true
         source .env/bin/activate || true
         tt-smi -r
