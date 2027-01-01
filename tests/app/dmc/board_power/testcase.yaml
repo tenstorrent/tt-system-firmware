@@ -1,0 +1,4 @@
+tests:
+  app.dmc.board_power:
+    platform_allow: native_sim
+    tags: dmc board_power
