@@ -56,7 +56,7 @@
 
 LOG_MODULE_DECLARE(bh_arc);
 
-static const struct device *const arc_dma_dev = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(dma0));
+static const struct device *const arc_dma_dev = DEVICE_DT_GET(DT_NODELABEL(dma0));
 
 typedef struct {
 	uint32_t tlp_type: 5;
@@ -112,7 +112,7 @@ typedef union {
 
 #define PCIE_SII_LTSSM_STATE_REG_DEFAULT (0x00000000)
 
-static const struct device *gpio3 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(gpio3));
+static const struct device *gpio3 = DEVICE_DT_GET(DT_NODELABEL(gpio3));
 
 static inline void WritePcieTlbConfigReg(const uint32_t addr, const uint32_t data)
 {
@@ -170,9 +170,6 @@ static inline void WriteSerdesCtrlReg(const uint8_t inst, const uint32_t addr, c
 /* Wrapper for ARC DMA, used by libpciesd.a */
 bool ArcDmaTransfer(const void *src, void *dst, uint32_t len)
 {
-	if (arc_dma_dev == NULL) {
-		return false;
-	}
 	return dma_arc_hs_transfer(arc_dma_dev, 0, src, dst, len, K_MSEC(500)) == 0;
 }
 

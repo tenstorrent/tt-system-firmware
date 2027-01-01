@@ -30,7 +30,7 @@
 
 LOG_MODULE_REGISTER(aiclk_ppm, CONFIG_TT_APP_LOG_LEVEL);
 
-static const struct device *const pll_dev_0 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll0));
+static const struct device *const pll_dev_0 = DEVICE_DT_GET(DT_NODELABEL(pll0));
 
 /* aiclk control mode */
 typedef enum {

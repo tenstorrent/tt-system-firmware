@@ -22,8 +22,8 @@ LOG_MODULE_REGISTER(tt_flash, CONFIG_FLASH_LOG_LEVEL);
 #define SPI_RX_TRAIN_DATA   0xa5a55a5a
 #define SSI_RX_DLY_SR_DEPTH 64
 
-const struct device *mspi_dev = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(spi0));
-const struct device *flash = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(spi_flash));
+const struct device *mspi_dev = DEVICE_DT_GET(DT_NODELABEL(spi0));
+const struct device *flash = DEVICE_DT_GET(DT_NODELABEL(spi_flash));
 
 /*
  * On boards with second-source flash support, spi_flash is a mux over

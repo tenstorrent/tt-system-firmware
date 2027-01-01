@@ -15,7 +15,7 @@
 #include <zephyr/drivers/clock_control/clock_control_tt_bh.h>
 #include <zephyr/drivers/clock_control.h>
 
-static const struct device *const pll_dev_1 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll1));
+static const struct device *const pll_dev_1 = DEVICE_DT_GET(DT_NODELABEL(pll1));
 
 #include "timer.h"
 #include "reg.h"

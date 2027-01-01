@@ -41,7 +41,7 @@ static uint8_t spi_global_buffer[SPI_BUFFER_SIZE];
 static struct flash_pages_info page_info;
 static bool flash_locked = true;
 
-static const struct device *flash = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(spi_flash));
+static const struct device *flash = DEVICE_DT_GET(DT_NODELABEL(spi_flash));
 
 static void EepromSetup(void)
 {

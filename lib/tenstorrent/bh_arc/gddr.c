@@ -39,10 +39,10 @@
 #include <zephyr/drivers/dma/dma_arc_hs.h>
 #include <zephyr/sys/util.h>
 
-static const struct device *const pll_dev_3 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll3));
-static const struct device *flash = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(spi_flash));
+static const struct device *const pll_dev_3 = DEVICE_DT_GET(DT_NODELABEL(pll3));
+static const struct device *flash = DEVICE_DT_GET(DT_NODELABEL(spi_flash));
 #ifdef CONFIG_DMA_ARC_HS
-static const struct device *const arc_dma_dev = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(dma0));
+static const struct device *const arc_dma_dev = DEVICE_DT_GET(DT_NODELABEL(dma0));
 #endif
 static const struct device *dma_noc = DEVICE_DT_GET(DT_NODELABEL(dma1));
 

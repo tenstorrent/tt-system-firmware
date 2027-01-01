@@ -26,7 +26,7 @@
 
 LOG_MODULE_REGISTER(pvt_tt_bh, LOG_LEVEL_DBG);
 
-static const struct device *const pll_dev_1 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll1));
+static const struct device *const pll_dev_1 = DEVICE_DT_GET(DT_NODELABEL(pll1));
 
 #define PVT_ID_NUM                           0x80080008
 #define PVT_TM_SCRATCH                       0x8008000C
