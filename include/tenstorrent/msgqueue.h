@@ -1262,6 +1262,28 @@ int msgqueue_response_push(uint32_t msgqueue_id, const struct response *response
 int msgqueue_response_pop(uint32_t msgqueue_id, struct response *response);
 int init_msgqueue(void);
 
+/**
+ * @brief Hook called from the MSI catcher ISR for MSIs not meant for this queue.
+ *
+ * The host triggers this queue by writing 0 to the MSI catcher FIFO. Any other value, and any
+ * FIFO overflow (which may have lost a write), calls the hook, so another service can share the
+ * FIFO as its doorbell. Runs in ISR context.
+ */
+typedef void (*msgqueue_msi_hook_t)(void);
+
+/**
+ * @brief Install the MSI hook. Only one is supported.
+ * @return 0, or -ENOTSUP if this queue has no MSI catcher.
+ */
+int msgqueue_set_msi_hook(msgqueue_msi_hook_t hook);
+
+/**
+ * @brief Publish the CSM address of the SMC messaging mailbox to the host.
+ *
+ * The host finds it in word 2 of the queue info block, which older firmware leaves zero.
+ */
+void msgqueue_publish_smc_msg_mbox(uint32_t addr);
+
 #ifdef __cplusplus
 }
 #endif

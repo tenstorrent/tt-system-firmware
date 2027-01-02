@@ -1,0 +1,79 @@
+# Copyright (c) 2026 Tenstorrent AI ULC
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig TT_SMC_MSG
+	bool "SMC messaging (slot pool, async, tagged)"
+	select CRC if TT_SMC_MSG_TEST_OPCODES
+	help
+	  The SMC messaging protocol designed for Grendel: the KMD owns a pool
+	  of 256-byte slots in host memory and rings a mailbox doorbell for
+	  each request; firmware reads the slot, runs the handler on the thread
+	  of the opcode's execution class, and writes the response back to the
+	  same slot. Requests complete asynchronously and in any order.
+
+	  A platform must supply a transport and feed doorbells in (see
+	  smc_msg_core.h).
+
+if TT_SMC_MSG
+
+module = TT_SMC_MSG
+module-str = SMC messaging
+source "subsys/logging/Kconfig.template.log_config"
+
+config TT_SMC_MSG_MAX_SLOTS
+	int "Most slots firmware accepts in a pool"
+	default 64
+	help
+	  Must be a power of two. The host may ask for more; firmware reports
+	  the number it accepted in the control block.
+
+config TT_SMC_MSG_NUM_CTX
+	int "Requests that can be in flight in firmware at once"
+	default 72
+	help
+	  A request holds one from dispatch until its response is written,
+	  including while it waits for its worker. A request that arrives when
+	  all are in use completes with BUSY. Keep this above
+	  TT_SMC_MSG_MAX_SLOTS: after the host sets up a new pool, requests
+	  from the old one can still be queued or running.
+
+config TT_SMC_MSG_QUEUE_DEPTH
+	int "Depth of the SUBMIT doorbell queue"
+	default 64
+
+config TT_SMC_MSG_BULK_CHUNK
+	int "Bulk bytes moved per host_lock hold"
+	default 4096
+	help
+	  A teardown waits for at most one chunk of an in-flight bulk
+	  transfer. Must be a multiple of 4.
+
+config TT_SMC_MSG_DISPATCHER_PRIO
+	int "Dispatcher thread priority"
+	default 5
+
+config TT_SMC_MSG_DEFERRED_PRIO
+	int "Deferred worker thread priority"
+	default 7
+
+config TT_SMC_MSG_BULK_PRIO
+	int "Bulk-data worker thread priority"
+	default 8
+
+config TT_SMC_MSG_DISPATCHER_STACK_SIZE
+	int "Dispatcher thread stack size"
+	default 2048
+
+config TT_SMC_MSG_WORKER_STACK_SIZE
+	int "Deferred and bulk worker stack size"
+	default 2048
+
+config TT_SMC_MSG_TEST_OPCODES
+	bool "Handle the TEST_* opcodes"
+	default y
+	help
+	  TEST_SLEEP, TEST_PENDING, TEST_BULK_FILL, TEST_BULK_CRC and
+	  TEST_ADMIN, which exercise the execution classes, deferred
+	  completion, bulk transfers and the KMD's capability check.
+
+endif

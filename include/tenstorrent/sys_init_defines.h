@@ -41,6 +41,7 @@
 #define StartTelemetryTimer_PRIO              118
 #define StartDVFSTimer_PRIO                   119
 #define StartGddrThermTripMonitor_PRIO        120
+#define smc_msg_bh_init_PRIO                  120
 #define bh_arc_init_end_PRIO                  121
 
 #define SYS_INIT_APP(func) SYS_INIT(func, POST_KERNEL, func##_PRIO)

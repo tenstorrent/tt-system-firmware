@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -348,6 +349,11 @@ void msgqueue_register_handler(uint32_t msg_code, msgqueue_request_handler_t han
 	message_handlers[msg_code] = handler;
 }
 
+void msgqueue_publish_smc_msg_mbox(uint32_t addr)
+{
+	message_queue_info[2] = addr;
+}
+
 static void prepare_msg_queue(void)
 {
 	/* populate message queue info for KMD (must use uint32_t; uintptr_t is 64-bit on RV64) */
@@ -386,6 +392,14 @@ static K_WORK_DEFINE(msgqueue_work, msgqueue_work_handler);
 #endif
 
 #if MSGQUEUE_HAS_IRQS
+static msgqueue_msi_hook_t msi_hook;
+
+int msgqueue_set_msi_hook(msgqueue_msi_hook_t hook)
+{
+	msi_hook = hook;
+	return 0;
+}
+
 typedef struct {
 	uint32_t run: 4;
 	uint32_t halt: 4;
@@ -466,6 +480,7 @@ static void msgqueue_msi_interrupt_handler(void *arg)
 	(void)(arg);
 
 	bool msi_for_msgqueue = false;
+	bool msi_for_hook = false;
 
 	/* MSI catcher generates SLVERR if you read from an empty FIFO. */
 	while (msi_catcher_nonempty()) {
@@ -473,11 +488,17 @@ static void msgqueue_msi_interrupt_handler(void *arg)
 
 		if (msi_data == 0) {
 			msi_for_msgqueue = true;
+		} else {
+			msi_for_hook = true;
 		}
 	}
 
 	if (msi_for_msgqueue) {
 		k_work_submit(&msgqueue_work);
+	}
+
+	if (msi_for_hook && msi_hook != NULL) {
+		msi_hook();
 	}
 }
 
@@ -487,6 +508,11 @@ static void msgqueue_msi_overflow_handler(void *arg)
 
 	msi_catcher_flush();
 	k_work_submit(&msgqueue_work);
+
+	/* The flush may have dropped a doorbell for the hook's owner too. */
+	if (msi_hook != NULL) {
+		msi_hook();
+	}
 }
 
 static void init_msgqueue_irqs(void)
@@ -507,6 +533,12 @@ static void init_msgqueue_irqs(void)
 		(volatile STATUS_BOOT_STATUS0_reg_u *)STATUS_BOOT_STATUS0_REG_ADDR;
 
 	boot_status0->f.msg_queue_ready = 1;
+}
+#else
+int msgqueue_set_msi_hook(msgqueue_msi_hook_t hook)
+{
+	ARG_UNUSED(hook);
+	return -ENOTSUP;
 }
 #endif /* MSGQUEUE_HAS_IRQS */
 
