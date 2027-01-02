@@ -5,9 +5,10 @@
 
 set -e
 
-# Runs simple checkpatch formatting check on each commit
+# Fast formatting checks on staged changes. The full CI-equivalent check is
+# scripts/check_sysfw_compliance.py (run automatically on push).
 
-echo "## Running formatting check on commits. To skip this check, run git commit --no-verify ##"
+echo "## Running formatting check on staged changes. To skip, run git commit --no-verify ##"
 
 # Git worktrees set GIT_DIR to .git/worktrees/<name>. West then treats this
 # checkout as a new workspace and fails importing zephyr/west.yml.
@@ -20,7 +21,17 @@ else
 	zep_base="${ZEPHYR_BASE}"
 fi
 
-set -e exec
-exec git diff --cached | ${zep_base}/scripts/checkpatch.pl -
-exec ruff format --diff $(git diff --name-only | grep ".py")
-exec ruff check --diff $(git diff --name-only | grep ".py")
+git diff --cached | "${zep_base}/scripts/checkpatch.pl" -
+
+staged=$(git diff --cached --name-only --diff-filter=AMR)
+mapfile -t cfiles < <(grep -E '\.(c|h|cpp|hpp|cc|hh)$' <<<"$staged" || true)
+mapfile -t pyfiles < <(grep -E '\.py$' <<<"$staged" || true)
+
+if [ ${#cfiles[@]} -gt 0 ]; then
+	clang-format --dry-run --Werror "${cfiles[@]}"
+fi
+
+if [ ${#pyfiles[@]} -gt 0 ]; then
+	ruff format --diff "${pyfiles[@]}"
+	ruff check --diff "${pyfiles[@]}"
+fi
