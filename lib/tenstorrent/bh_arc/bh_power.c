@@ -66,11 +66,85 @@ int bh_power_state_get(enum bh_power_domain domain, bool *state)
 	return 0;
 }
 
-/* Apply each valid power flag. A domain's entry in power_state[] is only updated when that
- * domain actually changed, so a failed domain keeps reporting its previous state.
+int bh_power_state_set(enum bh_power_domain domain, bool state)
+{
+	int32_t rc;
+
+	switch (domain) {
+	case BH_POWER_DOMAIN_AICLK:
+		power_state[BH_POWER_DOMAIN_AICLK] = state;
+		aiclk_update_busy();
+		return 0;
+
+	case BH_POWER_DOMAIN_TENSIX:
+		if (state == power_state[BH_POWER_DOMAIN_TENSIX]) {
+			return 0;
+		}
+
+		/* We track whether or not the tensix is already clock gated because
+		 * we can't send the reset message with the clocks gated. So, only reset the tensix
+		 * cores if the tensix is not clock gated.
+		 */
+		if (!state) {
+			bh_soft_reset_all_tensix();
+			k_usleep(100);
+		}
+
+		rc = set_tensix_enable(state);
+		if (rc == 0) {
+			power_state[BH_POWER_DOMAIN_TENSIX] = state;
+		} else {
+			LOG_ERR("Failed to set Tensix enable to %u: %d", state, rc);
+		}
+
+		/* Note, if we're turning on the tensixes, we don't take them out of reset,
+		 * we just lift the clock gating.
+		 */
+		return rc;
+
+	case BH_POWER_DOMAIN_L2CPU:
+		if (state == power_state[BH_POWER_DOMAIN_L2CPU]) {
+			return 0;
+		}
+
+		rc = bh_set_l2cpu_enable(state);
+		if (rc == 0) {
+			power_state[BH_POWER_DOMAIN_L2CPU] = state;
+		} else {
+			LOG_ERR("Failed to set L2CPU enable to %u: %d", state, rc);
+		}
+		return rc;
+
+	case BH_POWER_DOMAIN_MRISC: {
+		uint32_t target_off_mask = state ? 0U : GetDramMask();
+
+		if (get_mrisc_phy_off_mask() == target_off_mask) {
+			return 0;
+		}
+
+		rc = set_mrisc_power_setting(state);
+		/* This entry is a summary for all GDDR instances: it follows a request
+		 * unless an MRISC stopped responding on it. gddr.c tracks the state each
+		 * instance reached.
+		 */
+		if (rc == 0) {
+			power_state[BH_POWER_DOMAIN_MRISC] = state;
+		}
+		/* Failure is not logged here: gddr.c reports an unresponsive MRISC once. */
+		return rc;
+	}
+
+	default:
+		return -EINVAL;
+	}
+}
+
+/* Apply each valid power flag whose requested state differs from the current state. A domain's
+ * entry in power_state[] is only updated when that domain actually changed, so a failed domain
+ * keeps reporting its previous state.
  *
- * Returns 0 if every requested domain changed, otherwise the first error encountered. The
- * remaining domains are still applied.
+ * Returns 0 if every requested domain is at the requested state (already matching or changed
+ * successfully), otherwise the first error encountered. The remaining domains are still applied.
  */
 static int32_t apply_power_settings(const struct power_setting_rqst *power_setting)
 {
@@ -78,61 +152,31 @@ static int32_t apply_power_settings(const struct power_setting_rqst *power_setti
 	int32_t rc;
 
 	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_AICLK) {
-		power_state[BH_POWER_DOMAIN_AICLK] = power_setting->power_flags_bitfield.max_ai_clk;
-		aiclk_update_busy();
+		(void)bh_power_state_set(BH_POWER_DOMAIN_AICLK,
+					 power_setting->power_flags_bitfield.max_ai_clk);
 	}
 
 	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_TENSIX) {
-		bool reset_hit = false;
-
-		/*We track whether or not the tensix is already clock gated because
-		 *we can't send the reset message with the clocks gated. So, only reset the tensix
-		 *cores if the tensix is not clock gated.
-		 */
-		if (!power_setting->power_flags_bitfield.tensix_enable &&
-		    power_state[BH_POWER_DOMAIN_TENSIX]) {
-			bh_soft_reset_all_tensix();
-			k_usleep(100);
-			reset_hit = true;
-		}
-
-		rc = set_tensix_enable(power_setting->power_flags_bitfield.tensix_enable);
-		if (rc == 0) {
-			power_state[BH_POWER_DOMAIN_TENSIX] =
-				power_setting->power_flags_bitfield.tensix_enable;
-		} else {
-			LOG_ERR("Failed to set Tensix enable to %u: %d",
-				power_setting->power_flags_bitfield.tensix_enable, rc);
+		rc = bh_power_state_set(BH_POWER_DOMAIN_TENSIX,
+					power_setting->power_flags_bitfield.tensix_enable);
+		if (rc != 0) {
 			ret = (ret != 0) ? ret : rc;
 		}
-
-		/*Note, if we're turning on the tensixes, we don't take them out of reset,
-		 *we just lift the clock gating.
-		 */
 	}
+
 	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_L2CPU) {
-		rc = bh_set_l2cpu_enable(power_setting->power_flags_bitfield.l2cpu_enable);
-		if (rc == 0) {
-			power_state[BH_POWER_DOMAIN_L2CPU] =
-				power_setting->power_flags_bitfield.l2cpu_enable;
-		} else {
-			LOG_ERR("Failed to set L2CPU enable to %u: %d",
-				power_setting->power_flags_bitfield.l2cpu_enable, rc);
+		rc = bh_power_state_set(BH_POWER_DOMAIN_L2CPU,
+					power_setting->power_flags_bitfield.l2cpu_enable);
+		if (rc != 0) {
 			ret = (ret != 0) ? ret : rc;
 		}
 	}
 
 	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_MRISC) {
-		rc = set_mrisc_power_setting(power_setting->power_flags_bitfield.mrisc_phy_power);
-		/* This entry is a summary for all GDDR instances: it follows a request unless an
-		 * MRISC stopped responding on it. gddr.c tracks the state each instance reached.
-		 */
+		rc = bh_power_state_set(BH_POWER_DOMAIN_MRISC,
+					power_setting->power_flags_bitfield.mrisc_phy_power);
 		if (rc != 0) {
-			/* Not logged here: gddr.c reports an unresponsive MRISC once. */
 			ret = (ret != 0) ? ret : rc;
-		} else {
-			power_state[BH_POWER_DOMAIN_MRISC] =
-				power_setting->power_flags_bitfield.mrisc_phy_power;
 		}
 	}
 

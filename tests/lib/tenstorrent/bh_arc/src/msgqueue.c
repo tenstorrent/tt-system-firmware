@@ -18,6 +18,7 @@
 #include <tenstorrent/msgqueue.h>
 #include <tenstorrent/tt_smbus_regs.h>
 #include <tenstorrent/bh_arc.h>
+#include <tenstorrent/bh_power.h>
 #include "asic_state.h"
 #include "clock_wave.h"
 #include "cm2dm_msg.h"
@@ -564,6 +565,48 @@ ZTEST(msgqueue, test_msgqueue_power_settings_with_go_busy)
 
 	CalculateTargAiclk();
 	zexpect_equal(GetAiclkTarg(), GetAiclkFmin());
+}
+
+ZTEST(msgqueue, test_msgqueue_power_settings_skip_unchanged_mrisc)
+{
+	/* 3 valid flags: max_ai_clk (bit 0), mrisc_phy_power (bit 1), tensix_enable (bit 2). */
+	static const uint32_t aiclk_high_cmd = 0x00070321;
+	static const uint32_t aiclk_low_cmd = 0x00060321;
+
+	all_mriscs_responding();
+	WriteReg_fake.custom_fake = WriteReg_count_phy_msgs_fake;
+	phy_wakeups = 0U;
+	phy_powerdowns = 0U;
+
+	/* Changing only AICLK while MRISC PHY is already on must not send PHY wakeup messages. */
+	req.data[0] = aiclk_high_cmd;
+	push_msg_success();
+	req.data[0] = aiclk_low_cmd;
+	push_msg_success();
+
+	zexpect_equal(phy_wakeups, 0U);
+	zexpect_equal(phy_powerdowns, 0U);
+
+	all_mriscs_responding();
+}
+
+ZTEST(msgqueue, test_bh_power_state_set_updates_cached_state)
+{
+	bool state = true;
+
+	zexpect_equal(bh_power_state_set(BH_POWER_DOMAIN_COUNT, true), -EINVAL);
+
+	zassert_ok(bh_power_state_set(BH_POWER_DOMAIN_TENSIX, false));
+	zassert_ok(bh_power_state_get(BH_POWER_DOMAIN_TENSIX, &state));
+	zexpect_false(state);
+
+	zassert_ok(bh_power_state_set(BH_POWER_DOMAIN_L2CPU, false));
+	zassert_ok(bh_power_state_get(BH_POWER_DOMAIN_L2CPU, &state));
+	zexpect_false(state);
+
+	/* Restore default enabled state for subsequent tests. */
+	zassert_ok(bh_power_state_set(BH_POWER_DOMAIN_TENSIX, true));
+	zassert_ok(bh_power_state_set(BH_POWER_DOMAIN_L2CPU, true));
 }
 
 /**
