@@ -92,3 +92,7 @@
 		#mbox-cells = <1>;
 	};
 };
+
+&i3c1 {
+	tenstorrent,i3c-role = "controller";
+};
